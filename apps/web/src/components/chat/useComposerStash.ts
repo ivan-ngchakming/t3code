@@ -163,6 +163,7 @@ export function useComposerStash(input: {
   } = input;
   const getComposerDraft = useComposerDraftStore((store) => store.getComposerDraft);
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
+  const setComposerDraftShellMode = useComposerDraftStore((store) => store.setShellMode);
   const setComposerDraftReplyTo = useComposerDraftStore((store) => store.setReplyTo);
   const addComposerDraftImages = useComposerDraftStore((store) => store.addImages);
   const addComposerDraftFiles = useComposerDraftStore((store) => store.addFiles);
@@ -241,6 +242,20 @@ export function useComposerStash(input: {
       return;
     }
     if (refuseRestoreDuringQuestion(menuEntry)) return;
+    // A command joined to a message would go to the agent as text, and a message joined to a
+    // command would run on the host.
+    const composerEmpty = promptRef.current.trim().length === 0;
+    const composerShellMode = getComposerDraft(composerDraftTarget)?.shellMode === true;
+    if ((menuEntry.shellMode === true) !== composerShellMode && !composerEmpty) {
+      toastManager.add({
+        type: "info",
+        title:
+          menuEntry.shellMode === true
+            ? m(msg("Clear the composer to restore this shell command."))
+            : m(msg("Clear the composer to restore this prompt.")),
+      });
+      return;
+    }
     // Taking the entry now would leave its images nowhere to land once they finish saving.
     const savingImages = usePromptStashStore
       .getState()
@@ -319,6 +334,7 @@ export function useComposerStash(input: {
           })
         : reference.source;
     });
+    setComposerDraftShellMode(composerDraftTarget, entry.shellMode === true);
     const currentPrompt = promptRef.current;
     const nextPrompt =
       restoredPrompt.length === 0
@@ -609,6 +625,7 @@ export function useComposerStash(input: {
       return;
     }
     const replyTo = getComposerDraft(composerDraftTarget)?.replyTo;
+    const shellMode = getComposerDraft(composerDraftTarget)?.shellMode === true;
     // Leading whitespace can be code indentation, so only trailing whitespace is dropped.
     const trimmedPrompt = promptRef.current.trimEnd();
     // A trailing chip only parses with whitespace after it, so keep one space to restore it.
@@ -717,6 +734,7 @@ export function useComposerStash(input: {
         unreadableImageNames: [],
         pendingImageCount: images.length,
         ...(stashedRecords.length > 0 ? { records: stashedRecords } : {}),
+        ...(shellMode ? { shellMode: true } : {}),
       });
 
       // A full or rejected write kept nothing, so leave the composer untouched.
@@ -775,6 +793,7 @@ export function useComposerStash(input: {
           removeComposerDraftPreviewAnnotation(stashTarget, annotation.id);
         }
         setComposerDraftPrompt(stashTarget, "");
+        setComposerDraftShellMode(stashTarget, false);
         for (const image of images) {
           releaseAttachmentUpload(image.id);
         }

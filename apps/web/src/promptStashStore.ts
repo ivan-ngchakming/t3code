@@ -27,6 +27,8 @@ const StashEntrySchema = Schema.Struct({
   unreadableImageNames: Schema.optionalKey(Schema.Array(Schema.String)),
   pendingImageCount: Schema.optionalKey(Schema.Number),
   records: Schema.optionalKey(ForwardCompatibleArray(ComposerContextRecord)),
+  /** The prompt is a `!` shell command. */
+  shellMode: Schema.optionalKey(Schema.Boolean),
 });
 export type PromptStashEntry = typeof StashEntrySchema.Type;
 

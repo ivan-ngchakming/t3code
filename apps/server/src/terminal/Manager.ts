@@ -283,6 +283,16 @@ export class TerminalManager extends Context.Service<
     readonly subscribeMetadata: (
       listener: (event: TerminalMetadataStreamEvent) => Effect.Effect<void>,
     ) => Effect.Effect<() => void>;
+
+    /** The shell and environment a one-shot `!` command runs with, as a terminal there would. */
+    readonly commandShell: (input: {
+      readonly threadId: string;
+      readonly cwd: string;
+      readonly env?: Record<string, string>;
+    }) => Effect.Effect<
+      { readonly shell: string; readonly env: NodeJS.ProcessEnv },
+      PtyAdapter.PtySpawnError | Cause.TimeoutError
+    >;
   }
 >()("t3/terminal/Manager/TerminalManager") {}
 
@@ -3255,6 +3265,91 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     yield* evictInactiveSessionsIfNeeded();
   });
 
+  const terminalSpawnEnv = Effect.fn("terminal.spawnEnv")(function* (
+    runtimeEnv: Record<string, string> | null,
+    runtimeUnsetEnv: ReadonlyArray<string>,
+    threadId: string,
+  ) {
+    const terminalEnv = createTerminalSpawnEnv(
+      baseEnv,
+      runtimeEnv,
+      runtimeUnsetEnv,
+      platform,
+      yield* HostProcess.HomeDirectory,
+      threadId,
+    );
+    // Append managed install directories so agent commands resolve without shadowing user/system tools.
+    if (
+      options.managedBinaryCacheDir !== undefined &&
+      options.managedBinaryToolsDir !== undefined
+    ) {
+      const managedDirectories = yield* acpRegistryManagedBinaryDirectories({
+        cacheDir: options.managedBinaryCacheDir,
+        toolsDir: options.managedBinaryToolsDir,
+        platform,
+        architecture,
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        withShellPreparationTimeout,
+        Effect.catchTags({ TimeoutError: () => Effect.succeed([]) }),
+      );
+      if (managedDirectories.length > 0) {
+        const delimiter = platform === "win32" ? ";" : ":";
+        const pathKey =
+          platform === "win32"
+            ? (Object.keys(terminalEnv).find((candidate) => candidate.toLowerCase() === "path") ??
+              "PATH")
+            : "PATH";
+        const merged = mergePathEntries(
+          terminalEnv[pathKey],
+          managedDirectories.join(delimiter),
+          platform,
+        );
+        if (merged !== undefined) {
+          terminalEnv[pathKey] = merged;
+        }
+      }
+    }
+    return terminalEnv;
+  });
+
+  // POSIX node-pty can return a PTY before exec fails, so validate before accepting a candidate.
+  const lookupShellCandidate = (
+    candidate: ShellCandidate,
+    spawnEnv: NodeJS.ProcessEnv,
+    cwd: string,
+  ): Effect.Effect<Result.Result<string | undefined, Cause.TimeoutError>> => {
+    if (platform === "win32") return Effect.succeed(Result.succeed(candidate.shell));
+    // PATH lookup must use the child's working directory, not the server's.
+    // With no PATH, execvp searches the system default, never the working directory. A set but
+    // empty PATH keeps shell semantics and searches the working directory.
+    const searchDirectories = (spawnEnv.PATH ?? spawnEnv.Path ?? spawnEnv.path ?? "/bin:/usr/bin")
+      .split(":")
+      // An empty entry means the working directory, which resolve("") yields.
+      .map((entry) => path.resolve(cwd, entry.replace(/^"+|"+$/g, "")));
+    const shellCommand = candidate.shell.includes("/")
+      ? path.resolve(cwd, candidate.shell)
+      : candidate.shell;
+    const explicitPath = shellCommand.includes("/") || shellCommand.includes("\\");
+    return withShellPreparationTimeout(
+      // The default resolver's fs promises cannot be aborted; an injected resolver is kept as given.
+      resolveExecutable === SpawnExecutableResolution.defaultValue()
+        ? probeShellExecutable(
+            explicitPath
+              ? [shellCommand]
+              : searchDirectories.map((directory) => path.join(directory, shellCommand)),
+          )
+        : Effect.promise(async () =>
+            resolveExecutable(shellCommand, platform, {
+              ...spawnEnv,
+              PATH: searchDirectories.join(":"),
+            }),
+          ),
+      SHELL_LOOKUP_TIMEOUT,
+    ).pipe(Effect.result);
+  };
+
   const trySpawn = Effect.fn("terminal.trySpawn")(function* (
     shellCandidates: ReadonlyArray<ShellCandidate>,
     spawnEnv: NodeJS.ProcessEnv,
@@ -3275,37 +3370,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       });
     }
 
-    // PATH lookup must use the child's working directory, not the server's.
-    // With no PATH, execvp searches the system default, never the working directory. A set but
-    // empty PATH keeps shell semantics and searches the working directory.
-    const searchDirectories = (spawnEnv.PATH ?? spawnEnv.Path ?? spawnEnv.path ?? "/bin:/usr/bin")
-      .split(":")
-      // An empty entry means the working directory, which resolve("") yields.
-      .map((entry) => path.resolve(session.cwd, entry.replace(/^"+|"+$/g, "")));
-    // POSIX node-pty can return a PTY before exec fails, so validate before accepting a candidate.
-    const shellCommand = candidate.shell.includes("/")
-      ? path.resolve(session.cwd, candidate.shell)
-      : candidate.shell;
-    const explicitPath = shellCommand.includes("/") || shellCommand.includes("\\");
-    const lookup =
-      platform === "win32"
-        ? Result.succeed(candidate.shell)
-        : yield* withShellPreparationTimeout(
-            // The default resolver's fs promises cannot be aborted; an injected resolver is kept as given.
-            resolveExecutable === SpawnExecutableResolution.defaultValue()
-              ? probeShellExecutable(
-                  explicitPath
-                    ? [shellCommand]
-                    : searchDirectories.map((directory) => path.join(directory, shellCommand)),
-                )
-              : Effect.promise(async () =>
-                  resolveExecutable(shellCommand, platform, {
-                    ...spawnEnv,
-                    PATH: searchDirectories.join(":"),
-                  }),
-                ),
-            SHELL_LOOKUP_TIMEOUT,
-          ).pipe(Effect.result);
+    const lookup = yield* lookupShellCandidate(candidate, spawnEnv, session.cwd);
     if (Result.isFailure(lookup) || lookup.success === undefined) {
       return yield* trySpawn(
         shellCandidates,
@@ -3414,48 +3479,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               withShellPreparationTimeout,
             );
-            const terminalEnv = createTerminalSpawnEnv(
-              baseEnv,
+            const terminalEnv = yield* terminalSpawnEnv(
               session.runtimeEnv,
               session.runtimeUnsetEnv,
-              platform,
-              yield* HostProcess.HomeDirectory,
               session.threadId,
             );
-            // Append managed install directories so agent commands resolve without shadowing user/system tools.
-            if (
-              options.managedBinaryCacheDir !== undefined &&
-              options.managedBinaryToolsDir !== undefined
-            ) {
-              const managedDirectories = yield* acpRegistryManagedBinaryDirectories({
-                cacheDir: options.managedBinaryCacheDir,
-                toolsDir: options.managedBinaryToolsDir,
-                platform,
-                architecture,
-              }).pipe(
-                Effect.provideService(FileSystem.FileSystem, fileSystem),
-                Effect.provideService(Path.Path, path),
-                withShellPreparationTimeout,
-                Effect.catchTags({ TimeoutError: () => Effect.succeed([]) }),
-              );
-              if (managedDirectories.length > 0) {
-                const delimiter = platform === "win32" ? ";" : ":";
-                const pathKey =
-                  platform === "win32"
-                    ? (Object.keys(terminalEnv).find(
-                        (candidate) => candidate.toLowerCase() === "path",
-                      ) ?? "PATH")
-                    : "PATH";
-                const merged = mergePathEntries(
-                  terminalEnv[pathKey],
-                  managedDirectories.join(delimiter),
-                  platform,
-                );
-                if (merged !== undefined) {
-                  terminalEnv[pathKey] = merged;
-                }
-              }
-            }
             const spawnResult = yield* trySpawn(shellCandidates, terminalEnv, session);
             ptyProcess = spawnResult.process;
             startedShell = spawnResult.shellLabel;
@@ -4814,7 +4842,33 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     return Option.isSome(yield* Effect.findFirst(running, isActive));
   });
 
+  const commandShell: TerminalManager["Service"]["commandShell"] = Effect.fn(
+    "terminal.commandShell",
+  )(function* (input) {
+    const runtimeEnv = normalizedRuntimeEnv(input.env);
+    const candidates = yield* resolveShellCandidates(
+      shellResolver,
+      platform,
+      baseEnv,
+      runtimeEnv?.T3CODE_TERMINAL_SHELL ?? baseEnv.T3CODE_TERMINAL_SHELL,
+    ).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem), withShellPreparationTimeout);
+    const env = yield* terminalSpawnEnv(runtimeEnv, [], input.threadId).pipe(
+      withShellPreparationTimeout,
+    );
+    for (const candidate of candidates) {
+      const lookup = yield* lookupShellCandidate(candidate, env, input.cwd);
+      if (Result.isSuccess(lookup) && lookup.success !== undefined) {
+        return { shell: lookup.success, env };
+      }
+    }
+    return yield* new PtyAdapter.PtySpawnError({
+      adapter: "terminal-manager",
+      attemptedShells: candidates.map((candidate) => formatShellCandidate(candidate)),
+    });
+  });
+
   return TerminalManager.of({
+    commandShell,
     open,
     getShell,
     attachStream,

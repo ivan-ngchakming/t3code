@@ -76,8 +76,13 @@ describe("RPC authorization scopes", () => {
     );
   });
 
+  // permission_scopes: a `!` command is running code on the host, as a terminal is.
   it("separates passive terminal observation from operations that can change a shell", () => {
-    for (const method of [WS_METHODS.terminalObserve, WS_METHODS.subscribeTerminalMetadata]) {
+    for (const method of [
+      WS_METHODS.terminalObserve,
+      WS_METHODS.subscribeTerminalMetadata,
+      WS_METHODS.shellCommandSubscribe,
+    ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthTerminalReadScope);
     }
     for (const method of [
@@ -88,6 +93,9 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.terminalClear,
       WS_METHODS.terminalClose,
       WS_METHODS.previewStopLocalServer,
+      WS_METHODS.shellCommandRun,
+      WS_METHODS.shellCommandStop,
+      WS_METHODS.shellCommandDiscard,
     ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthTerminalOperateScope);
     }

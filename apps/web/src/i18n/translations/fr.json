@@ -9672,6 +9672,32 @@
   "3f3fb47cac945d51": "Arrêt",
   "e7bc4bcbd3a22324": "Arrêter la génération",
   "5274e0fdc6fa45c5": "Arrêt…",
+  "58671ca58c533f34": "Ce fil est archivé ou déplacé vers une autre machine",
+  "ffa685f9b7208338": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " résultat plus ancien a été supprimé avant l'envoi"],
+        "other": [["count"], " résultats plus anciens ont été supprimés avant l'envoi"]
+      }
+    ]
+  ],
+  "bf6eef4fc94c45dc": "Videz l'éditeur pour restaurer ce prompt.",
+  "dbd797ee6738a675": "Une commande est encore en cours",
+  "5273ce1cd040dc99": "Envoyez un premier message pour démarrer ce fil",
+  "e0f3fb8f045cdd2b": ["Le dossier du fil n'existe pas : ", ["path"]],
+  "46fe5df399a7a793": "Non pris en charge sur les hôtes Windows",
+  "abb22282fd7955aa": "La commande n'a pas été exécutée",
+  "baf61fcb9801f8a7": "Mode shell : s'exécute sur la machine de ce fil",
+  "628d9a0f53a08642": "Exécuter une commande shell",
+  "359ba545c57e988e": ["sortie ", ["code"]],
+  "87b5e807bdb39f3d": ["signal ", ["signal"]],
+  "f19726a54211e469": "arrêtée ; un processus ne s'est pas terminé",
+  "7f49a40f808485ca": "arrêtée",
+  "4c8a4e8a13691fd4": ["Ignorer la sortie de ", ["command"]],
+  "dd3e87f39aada8f3": "Part à l'agent avec votre prochain message",
+  "2c2cf5c9e60b9c96": "Videz l'éditeur pour restaurer cette commande shell.",
   "54ecd49e45235577": "Interrompre",
   "b81daff902d87761": "Question précédente",
   "786e36352b17e2bf": "Précédente",

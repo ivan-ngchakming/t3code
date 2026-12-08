@@ -7,6 +7,14 @@ import {
 } from "./orchestrationV2.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
 import {
+  ShellCommandDiscardInput,
+  ShellCommandError,
+  ShellCommandRunInput,
+  ShellCommandStopInput,
+  ShellCommandStreamEvent,
+  ShellCommandSubscribeInput,
+} from "./shellCommand.ts";
+import {
   AgentMcpServers,
   AgentToolsList,
   AgentToolsListError,
@@ -607,6 +615,11 @@ export const WS_METHODS = {
   terminalResize: "terminal.resize",
   terminalClear: "terminal.clear",
   terminalClose: "terminal.close",
+
+  shellCommandRun: "shellCommand.run",
+  shellCommandStop: "shellCommand.stop",
+  shellCommandDiscard: "shellCommand.discard",
+  shellCommandSubscribe: "shellCommand.subscribe",
 
   previewOpen: "preview.open",
   previewResize: "preview.resize",
@@ -2169,6 +2182,28 @@ const WsTerminalCloseRpc = Rpc.make(WS_METHODS.terminalClose, {
   error: Schema.Union([TerminalError, EnvironmentAuthorizationError]),
 });
 
+const WsShellCommandRunRpc = Rpc.make(WS_METHODS.shellCommandRun, {
+  payload: ShellCommandRunInput,
+  error: Schema.Union([ShellCommandError, EnvironmentAuthorizationError]),
+});
+
+const WsShellCommandStopRpc = Rpc.make(WS_METHODS.shellCommandStop, {
+  payload: ShellCommandStopInput,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsShellCommandDiscardRpc = Rpc.make(WS_METHODS.shellCommandDiscard, {
+  payload: ShellCommandDiscardInput,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsShellCommandSubscribeRpc = Rpc.make(WS_METHODS.shellCommandSubscribe, {
+  payload: ShellCommandSubscribeInput,
+  success: ShellCommandStreamEvent,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
 const WsPreviewOpenRpc = Rpc.make(WS_METHODS.previewOpen, {
   payload: PreviewOpenInput,
   success: PreviewSessionSnapshot,
@@ -2942,6 +2977,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsTerminalClearRpc,
   WsTerminalCloseRpc,
   WsSubscribeTerminalMetadataRpc,
+  WsShellCommandRunRpc,
+  WsShellCommandStopRpc,
+  WsShellCommandDiscardRpc,
+  WsShellCommandSubscribeRpc,
   WsPreviewOpenRpc,
   WsPreviewResizeRpc,
   WsPreviewAdjustRpc,

@@ -5,7 +5,9 @@ import {
   type ChatAttachment,
   type OrchestrationV2Command,
 } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
@@ -13,6 +15,11 @@ import { rpcAuthorizationError } from "../auth/RpcAuthorization.ts";
 import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 
+import {
+  attachShellCommandResults,
+  isSlashCommand,
+  ShellCommandDelivery,
+} from "../shellCommand/ShellCommandDelivery.ts";
 import * as AttachmentClaims from "./AttachmentClaims.ts";
 import { isProviderSignOutPrompt } from "./CommandPolicy.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
@@ -122,6 +129,12 @@ export const withQueuedAttachmentsOnSignOutText = Effect.fn(
   if (attachments.length === 0) return yield* rpcAuthorizationError(AuthProvidersManageScope);
   return { ...command, attachments };
 });
+
+/**
+ * Messages carrying `!` results right now, by commandId. A retry waits for the attempt before it,
+ * so the receipt it finds is never a concurrent attempt's. Claims live in this process only.
+ */
+const shellDeliveriesInFlight = new Map<string, Deferred.Deferred<void>>();
 
 /**
  * `sender.managesProviders` is whether the caller holds `providers:manage`. RPC authorization
@@ -249,35 +262,103 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
     threadId: command.threadId,
     attachments: command.attachments ?? [],
   });
-  return yield* threads
-    .dispatch({
-      ...command,
-      attachments: claimed.attachments,
-      ...(command.context
-        ? {
-            context: remapComposerContextAttachments(
-              command.context,
-              command.attachments ?? [],
-              claimed.attachments,
+  const context = command.context
+    ? remapComposerContextAttachments(
+        command.context,
+        command.attachments ?? [],
+        claimed.attachments,
+      )
+    : undefined;
+  // A user's message carries the thread's pending `!` results. They are claimed, not taken:
+  // they leave only once the server has recorded the message that carries them.
+  const shellCommands = yield* ShellCommandDelivery;
+  const eligible =
+    command.type === "message.dispatch" &&
+    command.guestMessageId === undefined &&
+    context?.guest === undefined;
+  let claims = false;
+  const claimId = command.commandId;
+  const turn = Deferred.makeUnsafe<void>();
+  // The empty-slot check and the take are one synchronous step; only the waiting is interruptible.
+  const takeTurn = (
+    restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>,
+  ): Effect.Effect<void> =>
+    Effect.suspend(() => {
+      const earlier = shellDeliveriesInFlight.get(claimId);
+      if (earlier === undefined) {
+        shellDeliveriesInFlight.set(claimId, turn);
+        claims = true;
+        return Effect.void;
+      }
+      return restore(Deferred.await(earlier)).pipe(Effect.andThen(takeTurn(restore)));
+    });
+  const freeTurn = Effect.sync(() => {
+    if (shellDeliveriesInFlight.get(claimId) !== turn) return;
+    shellDeliveriesInFlight.delete(claimId);
+    Deferred.doneUnsafe(turn, Exit.void);
+  });
+  let delivered: ReadonlyArray<string> = [];
+  const deliver = Effect.acquireUseRelease(
+    Effect.suspend(() =>
+      claims ? shellCommands.claim(command.threadId, claimId) : Effect.succeed([]),
+    ),
+    Effect.fnUntraced(function* (pending) {
+      // A retry of a recorded message replays its receipt, which already carried its results.
+      const replay = pending.length > 0 && (yield* threads.hasReceipt(command.commandId));
+      const message = attachShellCommandResults(
+        { text: command.text, context },
+        replay ? [] : pending,
+      );
+      delivered = message.delivered;
+      return yield* threads
+        .dispatch({
+          ...command,
+          text: message.text,
+          attachments: claimed.attachments,
+          ...(message.context ? { context: message.context } : {}),
+        })
+        .pipe(
+          Effect.tap((result) =>
+            releaseUnusedClaims(
+              claimed.claimedPaths,
+              result.storedEvents.flatMap(({ event }) =>
+                event.type === "message.updated" ? event.payload.attachments : [],
+              ),
             ),
-          }
-        : {}),
-    })
-    .pipe(
-      Effect.tap((result) =>
-        releaseUnusedClaims(
-          claimed.claimedPaths,
-          result.storedEvents.flatMap(({ event }) =>
-            event.type === "message.updated" ? event.payload.attachments : [],
           ),
-        ),
-      ),
-      Effect.tapError((error) =>
-        dispatchWasNotAccepted(error)
-          ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)
-          : Effect.void,
-      ),
-    );
+          Effect.tapError((error) =>
+            dispatchWasNotAccepted(error)
+              ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)
+              : Effect.void,
+          ),
+        );
+    }),
+    (pending, exit) =>
+      !claims
+        ? Effect.void
+        : Effect.gen(function* () {
+            // A replayed receipt is the first attempt's message, which did not carry this claim.
+            const replayed = Exit.isSuccess(exit) && exit.value.replayed === true;
+            // A failure after the server recorded the message still delivered its results.
+            const recorded =
+              !replayed &&
+              (Exit.isSuccess(exit) ||
+                (yield* threads
+                  .hasReceipt(command.commandId)
+                  .pipe(Effect.orElseSucceed(() => false))));
+            yield* shellCommands.settle(command.threadId, claimId, {
+              delivered: recorded ? delivered : [],
+              // A message the agent reads settles the dropped note; a slash command does not.
+              read: recorded && !isSlashCommand(command.text),
+            });
+          }),
+  );
+  return yield* Effect.uninterruptibleMask((restore) =>
+    (eligible ? takeTurn(restore) : Effect.void).pipe(
+      Effect.andThen(restore(deliver)),
+      Effect.ensuring(freeTurn),
+    ),
+  );
 });
 
 export const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(function* (

@@ -561,6 +561,24 @@ describe("composerDraftStore context persistence", () => {
     }
   });
 
+  it("shell_mode_survives_stash_and_reload: a `!` command stays a command after a reload", () => {
+    const store = useComposerDraftStore.getState();
+    store.setShellMode(threadRef, true);
+    store.setPrompt(threadRef, "git status");
+    const merge = useComposerDraftStore.persist.getOptions().merge!;
+    const state = merge(
+      JSON.parse(
+        JSON.stringify(partializeComposerDraftStoreState(useComposerDraftStore.getState())),
+      ),
+      useComposerDraftStore.getInitialState(),
+    );
+    const draft = state.draftsByThreadKey[scopedThreadKey(threadRef)];
+    expect(draft?.prompt).toBe("git status");
+    expect(draft?.shellMode).toBe(true);
+    useComposerDraftStore.getState().setShellMode(threadRef, false);
+    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.shellMode).toBeUndefined();
+  });
+
   // regression: #35010 typing a draft in one tab erased drafts another tab saved after it loaded
   it("keeps a draft another tab saved after this tab loaded", async () => {
     const sharedStorage = createMemoryStorage();
