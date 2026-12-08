@@ -171,6 +171,7 @@ import * as DocumentText from "../src/provider/DocumentText.ts";
 import * as ModelManifest from "../src/provider/ModelManifest.ts";
 import * as ProviderAuthService from "../src/provider/ProviderAuthService.ts";
 import * as ProviderInstallation from "../src/provider/providerInstallation.ts";
+import * as ModUiState from "../src/orchestration-v2/ModUiState.ts";
 import * as ProviderInstallationGate from "../src/provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../src/provider/ProviderInstanceRegistry.ts";
 import * as ProviderMaintenanceRunner from "../src/provider/providerMaintenanceRunner.ts";
@@ -1423,6 +1424,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
             ),
         }),
         ProviderInstallationGate.layer,
+        ModUiState.layer,
         FetchHttpClient.layer,
         FeatureFlags.layerTest(),
       );

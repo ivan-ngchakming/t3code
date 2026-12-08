@@ -164,6 +164,7 @@ export async function reopenClosedView(
       panels.openLinkedThread(ref, surface);
       break;
     case "workflow-run":
+    case "mod-pane":
       return false;
     default:
       panels.open(ref, surface.kind);

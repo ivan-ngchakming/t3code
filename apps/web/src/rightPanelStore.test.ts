@@ -893,3 +893,61 @@ describe("rightPanelStore", () => {
     ]);
   });
 });
+
+describe("mod pane tabs", () => {
+  const flow = { key: "matt-flow:matt-flow", plugin: "matt-flow", id: "matt-flow", title: "Flow" };
+  const probe = { key: "probe:probe", plugin: "probe", id: "probe", title: "Probe" };
+  const surfacesOf = (ref = refA) =>
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).surfaces;
+
+  it("adds a tab when a pane is listed and removes it when the roster drops it", () => {
+    const store = useRightPanelStore.getState();
+    store.reconcileModPaneSurfaces(refA, [flow], null);
+    expect(surfacesOf()).toEqual([
+      {
+        id: "mod-pane:matt-flow:matt-flow",
+        kind: "mod-pane",
+        plugin: "matt-flow",
+        paneId: "matt-flow",
+        title: "Flow",
+      },
+    ]);
+    store.reconcileModPaneSurfaces(refA, [], null);
+    expect(surfacesOf()).toEqual([]);
+  });
+
+  it("keeps a mod tab the user closes until the roster drops it", () => {
+    const store = useRightPanelStore.getState();
+    store.open(refA, "diff");
+    store.reconcileModPaneSurfaces(refA, [flow], null);
+    store.closeSurface(refA, "mod-pane:matt-flow:matt-flow");
+    store.closeOtherSurfaces(refA, "diff");
+    store.closeAllSurfaces(refA);
+    expect(surfacesOf().map((surface) => surface.id)).toEqual(["mod-pane:matt-flow:matt-flow"]);
+    expect(useClosedViewStore.getState().entries).toHaveLength(1);
+  });
+
+  it("opens and selects the tab a mod asks to focus, and keeps the selection on a restart", () => {
+    const store = useRightPanelStore.getState();
+    store.reconcileModPaneSurfaces(refA, [flow, probe], null);
+    store.reconcileModPaneSurfaces(refA, [flow, probe], "probe:probe");
+    const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(state.isOpen).toBe(true);
+    expect(state.activeSurfaceId).toBe("mod-pane:probe:probe");
+    // A restarted query lists the same panes again.
+    store.reconcileModPaneSurfaces(refA, [flow, probe], null);
+    expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id).toBe(
+      "mod-pane:probe:probe",
+    );
+  });
+
+  it("does not save mod tabs across a reload", async () => {
+    const store = useRightPanelStore.getState();
+    store.open(refA, "diff");
+    store.reconcileModPaneSurfaces(refA, [flow], "matt-flow:matt-flow");
+    await reloadRightPanelStore();
+    const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(state.surfaces.map((surface) => surface.id)).toEqual(["diff"]);
+    expect(state.activeSurfaceId).toBe("diff");
+  });
+});

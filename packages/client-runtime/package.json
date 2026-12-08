@@ -328,6 +328,10 @@
       "types": "./src/state/models.ts",
       "default": "./src/state/models.ts"
     },
+    "./state/modUi": {
+      "types": "./src/state/modUi.ts",
+      "default": "./src/state/modUi.ts"
+    },
     "./state/orchestration": {
       "types": "./src/state/orchestration.ts",
       "default": "./src/state/orchestration.ts"

@@ -1,3 +1,4 @@
+import * as ModUiState from "../ModUiState.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
   compactDynamicToolOutput,
@@ -909,6 +910,10 @@ export interface ClaudeAgentSdkQuerySession {
     ReadonlyArray<ClaudePermissionRule>,
     ClaudeAgentSdkQueryRunnerError
   >;
+  /** A mod UI control request (`ui_attach`, `ui_render`, ...); resolves with the CLI's answer. */
+  readonly uiRequest: (
+    request: Parameters<ModUiState.ModUiQuery["request"]>[0],
+  ) => Effect.Effect<unknown, ClaudeAgentSdkQueryRunnerError>;
   readonly interrupt: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   readonly close: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
 }
@@ -1122,15 +1127,17 @@ async function sendClaudeControlRequest(
       | "list_permission_rules"
       | "rename_session"
       | "mcp_authenticate"
-      | "mcp_oauth_callback_url";
+      | "mcp_oauth_callback_url"
+      | Parameters<ModUiState.ModUiQuery["request"]>[0]["subtype"];
     readonly [key: string]: unknown;
   },
+  signal?: AbortSignal,
 ): Promise<unknown> {
   const send: unknown = Reflect.get(queryRuntime, "request");
   if (typeof send !== "function") {
     throw new Error(`This Claude Agent SDK cannot send ${request.subtype}.`);
   }
-  const reply: unknown = await Reflect.apply(send, queryRuntime, [request]);
+  const reply: unknown = await Reflect.apply(send, queryRuntime, [request, { signal }]);
   return Predicate.isObject(reply) ? reply.response : undefined;
 }
 
@@ -2342,6 +2349,12 @@ export const layerQueryRunner: Layer.Layer<
           Effect.map(({ state }) => state.rules),
           Effect.mapError((cause) => queryRunnerError(cause, "listPermissionRules")),
         ),
+        uiRequest: (request) =>
+          Effect.tryPromise({
+            // A timed-out request is aborted, so the SDK stops holding it.
+            try: (signal) => sendClaudeControlRequest(queryRuntime, request, signal),
+            catch: (cause) => queryRunnerError(cause, "uiRequest"),
+          }),
         interrupt: Effect.tryPromise({
           try: () => queryRuntime.interrupt(),
           catch: (cause) => queryRunnerError(cause, "interrupt"),
@@ -6026,6 +6039,8 @@ interface ClaudeLiveQueryContext {
   checkMcpSignIns: boolean;
   // From system/init; feature-detects control requests such as MCP Apps.
   capabilities: ReadonlySet<string>;
+  // This process as the mod UI hub knows it; its pushes and answers are tagged with it.
+  readonly modUiQuery: ModUiState.ModUiQuery;
   claudeCodeVersion: string | undefined;
   permissionMode: PermissionMode;
   stopping: boolean;
@@ -6503,6 +6518,7 @@ export interface ClaudeAdapterV2Options {
     ) => Effect.Effect<void>;
   };
   readonly installationGate?: ProviderInstallationGate.ProviderInstallationGate["Service"];
+  readonly modUi: ModUiState.ModUiHub["Service"];
 }
 
 export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
@@ -6545,6 +6561,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   const continuationRequests = adapterOptions.continuationRequests ?? {
     offer: () => Effect.void,
   };
+  const { modUi } = adapterOptions;
   const homePath = yield* resolveClaudeHomePath(
     adapterOptions.settings,
     adapterOptions.environment,
@@ -12359,7 +12376,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 message.type === "system" &&
                 message.subtype.startsWith("task_") &&
                 !(message.subtype === "task_started" && (message.spawn_depth ?? 1) <= 1)
-              )
+              ) &&
+              // A mod's UI updates while the request hangs.
+              !(message.type === "system" && message.subtype.startsWith("ui_"))
             ) {
               context.unansweredRequestSince = undefined;
               yield* clearUnansweredRequestWatch(context);
@@ -15123,6 +15142,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             receivedInit: false,
             checkMcpSignIns: false,
             capabilities: new Set(),
+            modUiQuery: { request: (request) => querySession.uiRequest(request) },
             claudeCodeVersion: undefined,
             permissionMode: queryOptions.permissionMode,
             stopping: false,
@@ -15157,11 +15177,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if (shouldResume) {
             yield* markOpenedNativeThread(nativeThreadId);
           }
+          // A replaced process's panes go with it; an ended one's stay, paused, until this one's.
+          yield* modUi.startQuery(turnInput.threadId, context.modUiQuery, {
+            replacing: closingExisting !== null,
+          });
           yield* querySession.messages.pipe(
             Stream.runForEach((message) =>
               sdkMessageLock.withPermits(1)(
                 Effect.gen(function* () {
                   let firstInit = false;
+                  if (message.type === "system" && message.subtype.startsWith("ui_")) {
+                    yield* modUi.push(turnInput.threadId, context.modUiQuery, message);
+                  }
                   if (
                     (message.type === "assistant" || message.type === "user") &&
                     message.parent_tool_use_id === null &&
@@ -15189,6 +15216,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       message.permissionMode ?? context.openedPermissionMode;
                     context.receivedInit = true;
                     context.capabilities = new Set(message.capabilities ?? []);
+                    if (context.capabilities.has("ui_surface_v1")) {
+                      yield* modUi.attach(turnInput.threadId, context.modUiQuery);
+                    }
                     context.claudeCodeVersion = message.claude_code_version;
                     if (
                       shouldResume &&
@@ -15286,6 +15316,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 const ownsLiveQuery = yield* Ref.modify(queryContext, (current) =>
                   current?.query === querySession ? [true, null] : [false, current],
                 );
+                yield* modUi.endQuery(turnInput.threadId, context.modUiQuery);
                 if (ownsLiveQuery) {
                   yield* finalizeActiveTurnAfterQueryExit(
                     context,
@@ -16189,6 +16220,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             // Marked first so a concurrent Stop skips or tolerates writes to the closing CLI;
             // the scope interrupts the stream fiber, so it may never mark its query closed.
             yield* Deferred.succeed(existing.closed, undefined);
+            yield* modUi.endQuery(input.threadId, existing.modUiQuery);
             yield* existing.query.close.pipe(Effect.ignore);
           }
           yield* Effect.yieldNow;
@@ -16939,6 +16971,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
 
               const sourceNativeThreadId = yield* getNativeThreadId(forkInput.sourceProviderThread);
               yield* closeLiveQueryForNativeThread(sourceNativeThreadId);
+              // Turn start forks in the child's session, so the parent is the source's app thread,
+              // whose CLI may live on in its own session.
+              const parentThreadId = forkInput.sourceProviderThread.appThreadId;
+              if (parentThreadId !== null) {
+                yield* modUi.clear(parentThreadId, { endsQuery: false });
+              }
               const upToMessageId = yield* resolveClaudeForkUpToMessageId(forkInput);
               // A moved project still has its transcript under the original cwd.
               // Let the SDK find the session by ID within this Claude home.
@@ -17027,6 +17065,7 @@ export type ClaudeAdapterV2DriverEnv =
   | McpProviderSessions.McpProviderSessions
   | Path.Path
   | ProviderInstallationGate.ProviderInstallationGate
+  | ModUiState.ModUiHub
   | ServerConfig.ServerConfig;
 
 export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
@@ -17069,6 +17108,7 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
       queryRunner,
       continuationRequests,
       installationGate,
+      modUi: yield* ModUiState.ModUiHub,
       ...hooks,
     });
   },

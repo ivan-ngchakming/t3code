@@ -21,6 +21,7 @@ import {
   AuthTerminalOperateScope,
   CommandId,
   MessageId,
+  MOD_UI_WS_METHODS,
   ORCHESTRATION_V2_WS_METHODS,
   RunId,
   WS_METHODS,
@@ -59,6 +60,14 @@ describe("RPC authorization scopes", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.agentFeedbackAnswerRequest)).toBe(
       AuthOrchestrationOperateScope,
     );
+  });
+
+  it("asks the scope of messaging a thread to press or close a mod pane, and only read to view one", () => {
+    const messaging = requiredScopeForRpcMethod(ORCHESTRATION_V2_WS_METHODS.dispatchCommand);
+    expect(requiredScopeForRpcMethod(MOD_UI_WS_METHODS.press)).toBe(messaging);
+    expect(requiredScopeForRpcMethod(MOD_UI_WS_METHODS.close)).toBe(messaging);
+    expect(requiredScopeForRpcMethod(MOD_UI_WS_METHODS.subscribe)).toBe(AuthOrchestrationReadScope);
+    expect(requiredScopeForRpcMethod(MOD_UI_WS_METHODS.paneView)).toBe(AuthOrchestrationReadScope);
   });
 
   it("keeps triage, which seeds an agent that reads logs and the database, behind operate scope", () => {

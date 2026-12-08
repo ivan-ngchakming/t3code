@@ -1,5 +1,6 @@
 import {
   AuthOrchestrationOperateScope,
+  modUiPaneKey,
   AuthPreviewOperateScope,
   AuthTerminalOperateScope,
   type ScopedThreadRef,
@@ -22,6 +23,7 @@ import {
   type RightPanelSurface,
 } from "../rightPanelStore";
 import { readThreadShell, waitForThreadShellRemoval } from "../state/entities";
+import { modUiEnvironment } from "../state/modUi";
 import { previewEnvironment } from "../state/preview";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { threadEnvironment } from "../state/threads";
@@ -40,6 +42,7 @@ export function useRightPanelSurfaceClose(input: {
   const { threadRef, terminalLabelsById } = input;
   const closePreview = useAtomCommand(previewEnvironment.close, "preview close");
   const deleteThread = useAtomCommand(threadEnvironment.delete, "side chat delete");
+  const closeModPane = useAtomCommand(modUiEnvironment.close, { reportFailure: false });
   const canOperatePreview = useEnvironmentScope(
     threadRef?.environmentId ?? null,
     AuthPreviewOperateScope,
@@ -69,6 +72,16 @@ export function useRightPanelSurfaceClose(input: {
         storeCloseTerminal(ref, terminalId);
         terminalActions.closeTerminalSession(terminalId, ref);
       }
+    }
+    // The mod decides: its roster removes the tab when the pane closes.
+    if (
+      surface.kind === "mod-pane" &&
+      readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)
+    ) {
+      void closeModPane({
+        environmentId: ref.environmentId,
+        input: { threadId: ref.threadId, paneKey: modUiPaneKey(surface.plugin, surface.paneId) },
+      });
     }
     if (
       surface.kind === "thread" &&
