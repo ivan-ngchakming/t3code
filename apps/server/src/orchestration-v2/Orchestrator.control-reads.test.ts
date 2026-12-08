@@ -41,6 +41,7 @@ import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
+import * as ModUiState from "./ModUiState.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -208,6 +209,11 @@ it.effect.each(
         },
       });
     }
+    // A mod's status from the Claude CLI this thread ran before the switch.
+    const modUi = yield* ModUiState.ModUiHub;
+    const modQuery: ModUiState.ModUiQuery = { request: () => Effect.never };
+    yield* modUi.startQuery(threadId, modQuery, { replacing: false });
+    yield* modUi.push(threadId, modQuery, { subtype: "ui_status", plugin: "p", text: "a" });
     const before = yield* projections.getThreadProjection(threadId);
     const sequence = yield* orchestrator.getThreadEventSequence(threadId);
     const commandId = CommandId.make("switch-instance");
@@ -246,6 +252,13 @@ it.effect.each(
       assert.deepEqual(after.runs, before.runs);
       assert.deepEqual(after.providerTurns, before.providerTurns);
     }
+    const modSnapshot = Option.getOrThrow(yield* Stream.runHead(modUi.subscribe(threadId)));
+    assert.deepEqual(
+      modSnapshot.type === "snapshot" ? modSnapshot.statuses : null,
+      Result.isSuccess(outcome) && selectionChange === "instance" ? {} : { p: "a" },
+      "a provider switch clears the thread's mod UI; other selection changes keep it",
+    );
+    yield* modUi.clear(threadId, { endsQuery: true });
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
@@ -701,12 +714,19 @@ it.effect(
         threadId,
         title: "After",
       });
+      // No CLI runs, so a permission change keeps the paused mod view for the next turn.
+      const modUi = yield* ModUiState.ModUiHub;
+      const modQuery: ModUiState.ModUiQuery = { request: () => Effect.never };
+      yield* modUi.startQuery(threadId, modQuery, { replacing: false });
+      yield* modUi.push(threadId, modQuery, { subtype: "ui_status", plugin: "p", text: "a" });
       yield* orchestrator.dispatch({
         type: "thread.runtime-mode.set",
         commandId: CommandId.make("mode-control"),
         threadId,
         runtimeMode: "approval-required",
       });
+      const modSnapshot = Option.getOrThrow(yield* Stream.runHead(modUi.subscribe(threadId)));
+      assert.deepEqual(modSnapshot.type === "snapshot" ? modSnapshot.statuses : null, { p: "a" });
       yield* orchestrator.dispatch({
         type: "thread.model-selection.set",
         commandId: CommandId.make("model-control"),
@@ -986,6 +1006,66 @@ it.effect(
       });
       assert.isNotNull((yield* projections.getThread(threadId)).deletedAt);
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("clears the mod UI when a permission change ends the thread's live CLI", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const modUi = yield* ModUiState.ModUiHub;
+    const threadId = ThreadId.make("thread:mod-ui-permission");
+    const now = yield* DateTime.now;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-mod-ui-permission"),
+      threadId,
+      projectId: ProjectId.make("project:mod-ui-permission"),
+      title: "Mod UI permission",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    // Like Claude Code, this session cannot change its permission mode in place.
+    yield* projections.apply({
+      id: EventId.make("mod-ui-permission:session"),
+      type: "provider-session.attached",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: ProviderSessionId.make("session:mod-ui-permission"),
+        driver: adapter.driver,
+        providerInstanceId: instanceId,
+        status: "ready",
+        cwd: "/repo",
+        model: modelSelection.model,
+        capabilities: {
+          ...CodexProviderCapabilitiesV2,
+          sessions: {
+            ...CodexProviderCapabilitiesV2.sessions,
+            supportsRuntimeModeSwitchInSession: false,
+          },
+        },
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      },
+    });
+    const modQuery: ModUiState.ModUiQuery = { request: () => Effect.never };
+    yield* modUi.startQuery(threadId, modQuery, { replacing: false });
+    yield* modUi.push(threadId, modQuery, { subtype: "ui_status", plugin: "p", text: "a" });
+    yield* orchestrator.dispatch({
+      type: "thread.runtime-mode.set",
+      commandId: CommandId.make("mod-ui-permission-mode"),
+      threadId,
+      runtimeMode: "approval-required",
+    });
+    const snapshot = Option.getOrThrow(yield* Stream.runHead(modUi.subscribe(threadId)));
+    assert.deepEqual(snapshot.type === "snapshot" ? snapshot.statuses : null, {});
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("implements a proposed plan that the command projection leaves out", () =>

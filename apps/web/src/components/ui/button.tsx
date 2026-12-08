@@ -14,6 +14,8 @@ const buttonVariants = cva(
     },
     variants: {
       size: {
+        // One character-cell row in a mod pane's grid: the grid's font and line height.
+        cell: "h-5 gap-1 rounded-sm px-[1ch] font-[inherit] text-[length:inherit] leading-[inherit] before:rounded-[calc(var(--radius-sm)-1px)] sm:text-[length:inherit]",
         compact:
           "h-7 gap-1.5 rounded-md px-[calc(--spacing(2)-1px)] text-xs before:rounded-[calc(var(--radius-md)-1px)] [&_svg:not([class*='size-'])]:size-3.5",
         default: "h-9 px-[calc(--spacing(3)-1px)] sm:h-8",

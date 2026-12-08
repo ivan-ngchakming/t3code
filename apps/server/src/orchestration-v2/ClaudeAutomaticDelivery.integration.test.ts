@@ -35,6 +35,7 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ClaudeAdapterV2 from "./Adapters/ClaudeAdapterV2.ts";
+import * as ModUiState from "./ModUiState.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
@@ -143,6 +144,7 @@ it.effect.each(deliveries)(
       // @effect-diagnostics-next-line abortControllerInEffect:off - The fake SDK interrupts its batch independently of the test fiber.
       const batchAbort = new AbortController();
       const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+        modUi: ModUiState.make(),
         instanceId: modelSelection.instanceId,
         settings,
         environment: {},
@@ -177,6 +179,7 @@ it.effect.each(deliveries)(
               mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
               reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
               listPermissionRules: Effect.die("unexpected permission rules read"),
+              uiRequest: () => Effect.die("unexpected mod UI request"),
               stopTask: () => Effect.void,
               interrupt: Effect.die("automatic delivery must never interrupt"),
               close: Effect.void,
@@ -559,6 +562,7 @@ it.effect("offers a continuation for a later wake after a queued continuation is
       Effect.gen(function* () {
         const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
         const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+          modUi: ModUiState.make(),
           instanceId: modelSelection.instanceId,
           settings,
           environment: {},
@@ -607,6 +611,7 @@ it.effect("offers a continuation for a later wake after a queued continuation is
                 mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                 reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
                 listPermissionRules: Effect.die("unexpected permission rules read"),
+                uiRequest: () => Effect.die("unexpected mod UI request"),
                 stopTask: () => Effect.void,
                 interrupt: Effect.void,
                 close: Effect.void,
@@ -785,6 +790,7 @@ it.effect.each(["Claude cancels it twice", "the Claude process exits"] as const)
       const sdkMessages = yield* Queue.unbounded<SDKMessage>();
       const offers: SDKUserMessage[] = [];
       const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+        modUi: ModUiState.make(),
         instanceId: modelSelection.instanceId,
         settings,
         environment: {},
@@ -811,6 +817,7 @@ it.effect.each(["Claude cancels it twice", "the Claude process exits"] as const)
               mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
               reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
               listPermissionRules: Effect.die("unexpected permission rules read"),
+              uiRequest: () => Effect.die("unexpected mod UI request"),
               stopTask: () => Effect.void,
               interrupt: Queue.shutdown(sdkMessages),
               close: Effect.void,
@@ -1113,6 +1120,7 @@ const exitWhileIdle = (options: {
       const registry = Layer.unwrap(
         Effect.gen(function* () {
           const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+            modUi: ModUiState.make(),
             instanceId: modelSelection.instanceId,
             settings,
             environment: {},
@@ -1144,6 +1152,7 @@ const exitWhileIdle = (options: {
                     mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                     reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
                     listPermissionRules: Effect.die("unexpected permission rules read"),
+                    uiRequest: () => Effect.die("unexpected mod UI request"),
                     stopTask: () => Effect.void,
                     interrupt: Effect.void,
                     close: Queue.shutdown(sdkMessages),

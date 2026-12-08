@@ -514,6 +514,14 @@ import {
   SourceControlSignInResult,
 } from "./sourceControl.ts";
 import { VcsError } from "./vcs.ts";
+import {
+  MOD_UI_WS_METHODS,
+  ModUiCloseInput,
+  ModUiPaneViewInput,
+  ModUiPressInput,
+  ModUiSubscribeInput,
+  ModUiUpdate,
+} from "./modUi.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
 
 export const WS_METHODS = {
@@ -2477,6 +2485,28 @@ const WsOrchestrationV2SubscribePromptSuggestionRpc = Rpc.make(
   },
 );
 
+const WsModUiSubscribeRpc = Rpc.make(MOD_UI_WS_METHODS.subscribe, {
+  payload: ModUiSubscribeInput,
+  success: ModUiUpdate,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+const WsModUiPaneViewRpc = Rpc.make(MOD_UI_WS_METHODS.paneView, {
+  payload: ModUiPaneViewInput,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsModUiPressRpc = Rpc.make(MOD_UI_WS_METHODS.press, {
+  payload: ModUiPressInput,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsModUiCloseRpc = Rpc.make(MOD_UI_WS_METHODS.close, {
+  payload: ModUiCloseInput,
+  error: EnvironmentAuthorizationError,
+});
+
 const WsSubscribeTerminalMetadataRpc = Rpc.make(WS_METHODS.subscribeTerminalMetadata, {
   payload: Schema.Struct({}),
   success: TerminalMetadataStreamEvent,
@@ -2962,4 +2992,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
+  WsModUiSubscribeRpc,
+  WsModUiPaneViewRpc,
+  WsModUiPressRpc,
+  WsModUiCloseRpc,
 ).middleware(RpcScopeAuthorization);

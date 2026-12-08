@@ -14,6 +14,7 @@ import type {
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { lazy, Suspense } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
+import { ModPane } from "../modUi/ModPane";
 import SideThreadPane from "./SideThreadPane";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
@@ -264,6 +265,16 @@ export function RightPanelSurfaceContent(props: {
           surface={surface}
           parentPanel={props.sideChatParentPanel}
           onClose={() => onCloseSurface(surface)}
+        />
+      );
+    case "mod-pane":
+      return (
+        <ModPane
+          key={surface.id}
+          threadRef={threadRef}
+          environmentId={props.environmentId}
+          surface={surface}
+          shown={visible && props.activeSurfaceId === surface.id}
         />
       );
     case "linked-thread":

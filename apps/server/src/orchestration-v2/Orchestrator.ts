@@ -218,6 +218,7 @@ import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
+import * as ModUiState from "./ModUiState.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
 import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
@@ -1835,6 +1836,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const providerSessions = yield* ProviderSessionManagerV2;
   const providerSwitchService = yield* ProviderSwitchServiceV2;
+  const modUiHub = yield* ModUiState.ModUiHub;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const runtimePolicy = yield* RuntimePolicyV2;
   const threadForkService = yield* ThreadForkServiceV2;
@@ -5250,6 +5252,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
       }
+    }
+    // A provider switch, or a permission or model change that ends a live CLI, ends its mods'
+    // panes and statuses; an idle-released CLI's stay, paused, until the next turn.
+    if (
+      providerSwitchPlan?.instanceChanged ||
+      (liveSessions.length > 0 &&
+        (command.type === "thread.runtime-mode.set" ||
+          command.type === "thread.model-selection.set" ||
+          command.type === "provider.switch"))
+    ) {
+      yield* modUiHub.clear(command.threadId, { endsQuery: true });
     }
 
     const now = yield* DateTime.now;
@@ -19115,6 +19128,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 export const layer: Layer.Layer<
   OrchestratorV2,
   never,
+  | ModUiState.ModUiHub
   | CheckpointServiceV2
   | FileSystem.FileSystem
   | Path.Path

@@ -1,3 +1,5 @@
+import { ModStatusLine } from "./chat/ModStatusLine";
+import { useModUi } from "./modUi/useModUi";
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
@@ -1593,6 +1595,11 @@ export default function ChatView(props: ChatViewProps) {
     lockedInstanceId: activeRuntime?.providerInstanceId ?? activeThreadModelInstanceId,
   });
   const selectedProvider = selectedProviderEntry?.driverKind ?? requestedDriverKind;
+  const modUiView = useModUi(
+    environmentId,
+    isServerThread ? activeThreadRef : null,
+    selectedProvider,
+  );
   const activeProviderInstanceId = selectedProviderEntry?.instanceId ?? null;
   const activeProviderStatus = selectedProviderEntry?.snapshot ?? null;
   const activeUsageModel =
@@ -4339,6 +4346,9 @@ export default function ChatView(props: ChatViewProps) {
                             )}
                           </div>
                         </ComposerSurface.Host>
+                        {modUiView === null ? null : (
+                          <ModStatusLine statuses={modUiView.statuses} paused={modUiView.paused} />
+                        )}
                         <div className="min-h-0">
                           <div
                             data-terminal-open={terminalUiState.terminalOpen ? "true" : undefined}
