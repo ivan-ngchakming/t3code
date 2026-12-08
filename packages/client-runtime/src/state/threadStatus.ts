@@ -1,3 +1,5 @@
+import { isPullRequestWatchTask } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+
 import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
 import { hasUnseenRunFailure } from "./threadSettled.ts";
 
@@ -87,9 +89,26 @@ export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadLi
 /** Row status: a failure the user has already opened settles to ready, like Done. */
 export function resolveThreadListRowStatus(thread: ThreadListRowStatusInput): ThreadListStatus {
   const status = resolveThreadListStatus(thread);
+  if (watchesPullRequestUnattended(thread, status)) return "working";
   // A runtime failure without a failed run has nothing to date it, so it stays.
   if (status !== "failed" || thread.latestRun?.status !== "failed") return status;
   return hasUnseenRunFailure(thread) ? status : "ready";
+}
+
+/**
+ * An idle thread that only watches a pull request needs nothing from the user, so it reads as
+ * working; a finished turn the user has not opened still shows first.
+ */
+function watchesPullRequestUnattended(
+  thread: ThreadListRowStatusInput,
+  status: ThreadListStatus,
+): boolean {
+  const idle = status === "ready" || (status === "waiting" && thread.runtime?.status === "idle");
+  return (
+    idle &&
+    (thread.pendingBackgroundTasks ?? []).some(isPullRequestWatchTask) &&
+    !hasUnseenCompletion(thread)
+  );
 }
 
 /** Whether a row steps back visually: it is busy, or it is read and has nothing new. */

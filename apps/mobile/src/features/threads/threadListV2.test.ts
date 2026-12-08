@@ -236,6 +236,35 @@ describe("resolveThreadListV2Status", () => {
     },
   );
 
+  it.each([
+    { watch: "checks done", awaited: false, seen: true, row: "working" },
+    { watch: "checks pending", awaited: true, seen: true, row: "working" },
+    { watch: "checks done", awaited: false, seen: false, row: "ready" },
+    { watch: "checks pending", awaited: true, seen: false, row: "waiting" },
+  ] as const)(
+    "shows a thread watching a pull request ($watch, turn seen: $seen) as $row",
+    ({ awaited, seen, row }) => {
+      const thread = presentThreadShell(
+        environmentId,
+        makeRawThreadShell({
+          latestRunId: RunId.make("run-pr-watch"),
+          status: "completed",
+          latestRunCompletedAt: DateTime.makeUnsafe("2026-06-01T23:59:00.000Z"),
+          lastVisitedAt: DateTime.makeUnsafe(seen ? NOW : "2026-06-01T23:58:00.000Z"),
+          pendingBackgroundTasks: [
+            {
+              taskId: "pull-request-watch:github.com/owner/repo#7",
+              kind: "monitor",
+              ...(awaited ? { awaited: true } : {}),
+            },
+          ],
+        }),
+      );
+
+      expect(resolveThreadListV2RowStatus(thread)).toBe(row);
+    },
+  );
+
   it.each(["interrupted", "cancelled"] as const)(
     "does not present a %s run as an unseen completion",
     (status) => {
