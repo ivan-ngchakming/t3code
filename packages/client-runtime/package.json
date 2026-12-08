@@ -448,6 +448,10 @@
       "types": "./src/state/issueTrackers.ts",
       "default": "./src/state/issueTrackers.ts"
     },
+    "./state/shell-command": {
+      "types": "./src/state/shellCommand.ts",
+      "default": "./src/state/shellCommand.ts"
+    },
     "./state/source-control": {
       "types": "./src/state/sourceControl.ts",
       "default": "./src/state/sourceControl.ts"

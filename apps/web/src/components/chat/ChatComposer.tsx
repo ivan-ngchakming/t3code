@@ -340,6 +340,13 @@ import {
 } from "./preparingComposerImages";
 import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
 import { ComposerControlsBar } from "./ComposerControlsBar";
+import { useAtomValue } from "@effect/atom-react";
+import { AuthTerminalReadScope, ShellCommandError } from "@t3tools/contracts";
+import { shellModeEntry, shellModeExits } from "./composerShellMode";
+import { ShellRunCards } from "./ShellRunCards";
+import { shellCommandEnvironment } from "../../state/shellCommand";
+import { useEnvironmentScope } from "../../state/session";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
 import { useFreshSessionArmed } from "./freshSessionArms";
@@ -349,6 +356,8 @@ function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
   deadline.current = 0;
   return armed;
 }
+
+const isShellCommandError = Schema.is(ShellCommandError);
 
 export interface ChatComposerHandle {
   focusAtEnd: () => void;
@@ -980,6 +989,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           : null
       : null);
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
+  // `!` shell mode: the prompt is a command for the thread's host, held with the draft.
+  // An answer to the agent's question or approval is never a command, even from a shell draft.
+  const shellMode =
+    composerDraft.shellMode === true &&
+    activePendingProgress === null &&
+    activePendingApproval === null;
+  const setComposerDraftShellMode = useComposerDraftStore((store) => store.setShellMode);
+  const canRunShellCommands = useAtomValue(
+    shellCommandEnvironment.run.permissionAtom(environmentId),
+  );
+  const canReadShellCommands = useEnvironmentScope(environmentId, AuthTerminalReadScope);
+  const runShellCommand = useAtomCommand(shellCommandEnvironment.run, { reportFailure: false });
+  // An IME's commit arrives after compositionend, so the change right after it still counts.
+  const imeCompositionRef = useRef<"idle" | "composing" | "ended">("idle");
   const addComposerDraftImages = useComposerDraftStore((store) => store.addImages);
   const removeComposerDraftImage = useComposerDraftStore((store) => store.removeImage);
   const replaceComposerDraftImageFile = useComposerDraftStore((store) => store.replaceImageFile);
@@ -1196,7 +1219,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     dismissTrigger: dismissComposerTrigger,
     resetTrigger: resetComposerTrigger,
   } = useComposerTriggerState(() =>
-    isLiteralPendingAnswer ? null : detectComposerTrigger(prompt, prompt.length),
+    isLiteralPendingAnswer || shellMode ? null : detectComposerTrigger(prompt, prompt.length),
   );
   const [composerHighlightedItemId, setComposerHighlightedItemId] = useState<string | null>(null);
   const composerSuggestionId = useId();
@@ -1836,9 +1859,32 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     fromHistory = false,
   ) => {
     refreshWorkspaceSnapshotOnTyping();
-    const trigger = cursorAdjacentToMention
-      ? null
-      : detectComposerTrigger(nextPrompt, expandedCursor);
+    const composing = imeCompositionRef.current !== "idle";
+    if (imeCompositionRef.current === "ended") imeCompositionRef.current = "idle";
+    const shellEntry =
+      !shellMode &&
+      textChanged &&
+      !activePendingProgress &&
+      !isComposerApprovalState &&
+      !isEditingQueuedMessage
+        ? shellModeEntry({
+            previous: promptRef.current,
+            next: nextPrompt,
+            composing,
+            allowed: canRunShellCommands,
+          })
+        : null;
+    if (shellEntry !== null) {
+      setComposerDraftShellMode(composerDraftTarget, true);
+      const offset = nextPrompt.length - shellEntry.command.length;
+      nextPrompt = shellEntry.command;
+      nextCursor = Math.max(0, nextCursor - offset);
+      expandedCursor = Math.max(0, expandedCursor - offset);
+    }
+    const trigger =
+      cursorAdjacentToMention || shellMode || shellEntry !== null
+        ? null
+        : detectComposerTrigger(nextPrompt, expandedCursor);
     const updateTrigger = textChanged ? setComposerTrigger : followComposerCaret;
     if (activePendingProgress?.activeQuestion && pendingUserInputs.length > 0) {
       if (activePendingProgress.activeQuestion.allowCustomAnswer === false) return;
@@ -2439,6 +2485,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return hasMessageToSend;
   };
 
+  const shellCommandErrorText = (error: unknown): string | undefined => {
+    if (!isShellCommandError(error)) return error instanceof Error ? error.message : undefined;
+    switch (error.reason) {
+      case "busy":
+        return gt`A command is still running`;
+      case "thread-not-started":
+        return gt`Send a first message to start this thread`;
+      case "thread-closed":
+        return gt`This thread is archived or moved to another machine`;
+      case "cwd-missing":
+        return gt`The thread's folder does not exist: ${{ path: error.path ?? "" }}`;
+      case "unsupported-host":
+        return gt`Not supported on Windows hosts`;
+      case "spawn-failed":
+        return error.message;
+    }
+  };
+
   const submitComposerRef = useRef<
     (
       dispatchMode?: ComposerDispatchMode,
@@ -2456,6 +2520,43 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       readonly ctrlEnter?: boolean;
     },
   ) => {
+    if (shellMode) {
+      event?.preventDefault();
+      const command = promptRef.current.trim();
+      if (command.length === 0) return false;
+      if (activeThreadId === null) {
+        toastManager.add({
+          type: "error",
+          title: gt`The command did not run`,
+          description: gt`Send a first message to start this thread`,
+        });
+        return false;
+      }
+      const target = composerDraftTarget;
+      promptRef.current = "";
+      setComposerDraftPrompt(target, "");
+      setComposerDraftShellMode(target, false);
+      setComposerCursor(0);
+      void runShellCommand({
+        environmentId,
+        input: { threadId: activeThreadId, command },
+      }).then((result) => {
+        if (result._tag !== "Failure") return;
+        // A refused command comes back for a retry, unless the user typed something since.
+        if ((readComposerDraftPrompt(target) ?? "") === "") {
+          setComposerDraftShellMode(target, true);
+          setComposerDraftPrompt(target, command);
+          if (committedComposerDraftTargetRef.current === target) promptRef.current = command;
+        }
+        const error = squashAtomCommandFailure(result);
+        toastManager.add({
+          type: "error",
+          title: gt`The command did not run`,
+          description: shellCommandErrorText(error),
+        });
+      });
+      return true;
+    }
     if (voiceInputActive && !options?.afterDictation) {
       event?.preventDefault();
       const queuedOwnerKey = attachmentTargetKey;
@@ -2751,6 +2852,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const canRecallPromptHistory = useStableCallback(
     (targetKey: string, edge: "start" | "end") =>
       composerDraftTargetKey === targetKey &&
+      !shellMode &&
       pendingUserInputs.length === 0 &&
       composerImagesRef.current.length === 0 &&
       composerFilesRef.current.length === 0 &&
@@ -2765,11 +2867,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       cancelHeldSend();
       return true;
     }
+    if (shellMode && !event.isComposing && shellModeExits(key, promptRef.current)) {
+      setComposerDraftShellMode(composerDraftTarget, false);
+      return true;
+    }
     return composerCommandKeyHandler({
       keybindings,
       getShortcutContext,
       sendShortcut: settings.sendShortcut,
-      composerRichTextEnabled: settings.composerRichTextEnabled,
+      composerRichTextEnabled: settings.composerRichTextEnabled && !shellMode,
       routeKind,
       phase,
       canSteer,
@@ -2807,7 +2913,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             !event.shiftKey &&
             !event.altKey,
         }),
-      promptSuggestion: offeredPromptSuggestion,
+      promptSuggestion: shellMode ? null : offeredPromptSuggestion,
       dismissPromptSuggestion,
     })(key, event, isTaskItem);
   };
@@ -4171,6 +4277,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     <form
       ref={composerFormRef}
       onSubmit={submitComposerStable}
+      onCompositionStartCapture={() => {
+        imeCompositionRef.current = "composing";
+      }}
+      onCompositionEndCapture={() => {
+        imeCompositionRef.current = "ended";
+      }}
+      onKeyDownCapture={(event) => {
+        if (imeCompositionRef.current === "ended" && !event.nativeEvent.isComposing) {
+          imeCompositionRef.current = "idle";
+        }
+      }}
       onKeyDown={(event) => {
         if (
           event.key === "Escape" &&
@@ -4268,6 +4385,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           onToggleMenu={toggleStashMenuStable}
         />
       </ComposerBanner.Dock>
+      {activeThreadId !== null && canReadShellCommands ? (
+        <ShellRunCards environmentId={environmentId} threadId={activeThreadId} />
+      ) : null}
       {showComposerAttachAction ? (
         <ComposerAttachInput
           ref={composerAttachInputRef}
@@ -4291,6 +4411,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               isDragOverComposer ? "bg-accent/45 ring-1 ring-inset ring-primary/70" : null,
               projectSelectionRequired ? "opacity-75" : null,
               composerProviderState.composerSurfaceClassName,
+              shellMode ? "bg-warning-surface ring-1 ring-inset ring-warning/60" : null,
             )}
           >
             {showCollapsedMobilePromptRow ? (
@@ -4464,6 +4585,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onPreviewFileIdChange={setPreviewFileId}
                   />
                 ) : null}
+                {shellMode ? (
+                  <span
+                    className="pointer-events-none absolute start-0 top-0 z-10 flex h-[1.4375rem] items-center font-mono text-sm font-semibold text-warning-foreground"
+                    data-testid="composer-shell-mode-badge"
+                  >
+                    <span aria-hidden="true">$</span>
+                    <span className="sr-only">{gt`Shell mode: runs on this thread's machine`}</span>
+                  </span>
+                ) : null}
                 <ComposerContextActionsContext value={composerContextActions}>
                   <ComposerPromptEditor
                     draftKey={composerDraftTargetKey}
@@ -4485,7 +4615,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     }
                     editorRef={composerEditorRef}
                     richTextEnabled={settings.composerRichTextEnabled}
-                    literalText={isLiteralPendingAnswer}
+                    literalText={isLiteralPendingAnswer || shellMode}
                     isPathQueryActive={isPathQueryActiveStable}
                     value={activePendingProgress ? activePendingProgress.customAnswer : prompt}
                     cursor={composerCursor}
@@ -4493,7 +4623,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     buildContextClipboardFragment={buildContextClipboardFragmentStable}
                     importContextFragment={importContextFragmentStable}
                     skills={selectedProviderSkills}
-                    className={cn(showMobilePendingAnswerActions && "max-sm:pb-12")}
+                    className={cn(
+                      showMobilePendingAnswerActions && "max-sm:pb-12",
+                      shellMode && "ps-4 font-mono",
+                    )}
                     onChange={onPromptChangeStable}
                     onCommandKeyDown={onComposerCommandKeyStable}
                     onPageScrollKeyDown={onPageScrollKeyDown}
@@ -4503,21 +4636,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onCitationDraftSave={saveCitationDraftToPromptStable}
                     onPaste={onComposerPasteStable}
                     placeholder={
-                      isComposerApprovalState
-                        ? activePendingApproval?.supportsFeedback
-                          ? gt`Send feedback to decline this request`
-                          : gt`Send a message to decline and redirect the agent`
-                        : activePendingProgress
-                          ? isChoiceOnlyPendingQuestion
-                            ? gt`Choose an option above`
-                            : activePendingProgress.activeQuestion?.options.length === 0
-                              ? gt`Type your answer`
-                              : gt`Type your own answer, or leave this blank to use the selected option`
-                          : projectSelectionRequired
-                            ? gt`Choose a project above to start a thread`
-                            : showProviderUnavailable
-                              ? gt`Enable a provider in Settings to send a message`
-                              : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
+                      shellMode
+                        ? gt`Run a shell command`
+                        : isComposerApprovalState
+                          ? activePendingApproval?.supportsFeedback
+                            ? gt`Send feedback to decline this request`
+                            : gt`Send a message to decline and redirect the agent`
+                          : activePendingProgress
+                            ? isChoiceOnlyPendingQuestion
+                              ? gt`Choose an option above`
+                              : activePendingProgress.activeQuestion?.options.length === 0
+                                ? gt`Type your answer`
+                                : gt`Type your own answer, or leave this blank to use the selected option`
+                            : projectSelectionRequired
+                              ? gt`Choose a project above to start a thread`
+                              : showProviderUnavailable
+                                ? gt`Enable a provider in Settings to send a message`
+                                : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
                     }
                     placeholderSuffix={
                       offeredPromptSuggestion !== null ? (

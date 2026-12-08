@@ -29,6 +29,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.previewClose]: AuthPreviewOperateScope,
   // Stopping a server signals its processes, as closing a terminal does.
   [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,
+  // A `!` command runs code on the host, as a terminal does.
+  [WS_METHODS.shellCommandRun]: AuthTerminalOperateScope,
+  [WS_METHODS.shellCommandStop]: AuthTerminalOperateScope,
+  [WS_METHODS.shellCommandDiscard]: AuthTerminalOperateScope,
   [WS_METHODS.serverRunStorageCleanup]: AuthSettingsWriteScope,
   // Restarts the server, as an update does.
   [WS_METHODS.serverReclaimDatabaseSpace]: AuthEnvironmentMaintainScope,

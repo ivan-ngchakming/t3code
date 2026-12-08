@@ -174,6 +174,12 @@ Type `/` for commands or `$` for skills from the selected environment and provid
 - After adding or changing skills, plugins, or MCP servers, run **Restart agent session** from the command palette so your next message picks up the new config.
 - Turn on **Settings → Appearance → Thread details → Context window** to view reported context usage. For automatic idle compaction on Claude, see [compact long conversations](./providers-claude.md#compact-long-conversations).
 
+## Run a shell command
+
+On web and desktop, type `!` at the start of an empty message to switch the composer to shell mode, then send a command such as `!git status`. It runs on the thread's machine, in the thread's folder, with the same shell and environment as a terminal. Its output shows above the composer, and goes to the agent with your next message, so you can ask "what changed?". Discard a result first if it printed something you do not want to send.
+
+Press Backspace in an empty composer or Escape to leave shell mode. Commands cannot read input; use a terminal for interactive programs. A thread runs one command at a time, and Stop ends it. Shell commands are not available on Windows hosts or in guest links.
+
 ## Goals
 
 With Codex, Claude, and OpenCode 2.2.5+, send `/goal <criteria>` (for example, `/goal all tests in packages/api pass`) so the agent keeps working across turns until the goal is met.
