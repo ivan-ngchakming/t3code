@@ -42,6 +42,7 @@ import type {
   ResolvedKeybindingsConfig,
   RuntimeMode,
   RuntimeRequestId,
+  ModUiCommands,
   ScopedThreadRef,
   ServerProvider,
   ThreadId,
@@ -438,6 +439,7 @@ export interface ChatComposerHandle {
 
 export interface ChatComposerProps {
   composerDraftTarget: ScopedThreadRef | DraftId;
+  modSlashCommands: ModUiCommands;
   environmentId: EnvironmentId;
   canOperateThread: boolean;
   attachmentUploadsCapabilityKnown: boolean;
@@ -623,6 +625,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const m = useMessages();
   const {
     composerDraftTarget,
+    modSlashCommands,
     environmentId,
     canOperateThread,
     attachmentUploadsCapabilityKnown,
@@ -1365,6 +1368,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedProvider,
     selectedProviderSkills,
     selectedProviderSlashCommands,
+    modSlashCommands,
     showSkillsInSlashMenu: settings.showSkillsInSlashMenu,
     workspaceSkillsScanning,
     questionAttachmentTarget,

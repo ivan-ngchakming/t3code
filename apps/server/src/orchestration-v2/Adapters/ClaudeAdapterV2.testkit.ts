@@ -859,6 +859,7 @@ function makeReplayQueryRunner(
         callMcpTool: () => Effect.die("unexpected MCP tool call in replay"),
         listPermissionRules: Effect.die("unexpected permission rules read in replay"),
         uiRequest: () => Effect.die("unexpected mod UI request"),
+        modCommands: Effect.succeed([]),
         interrupt: replayEffect(() => {
           assertNextOutboundFrame({ type: "query.interrupt" });
         }),

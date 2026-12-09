@@ -8,7 +8,7 @@ import { modUiEnvironment } from "../../state/modUi";
 import { useEnvironmentQuery } from "../../state/query";
 import { modPaneRevealKey, modUiSubscriptionInput } from "./modUi.logic";
 
-type Roster = Pick<ModUiView, "panes" | "focusRequested">;
+type Roster = Pick<ModUiView, "panes" | "reveal" | "focusRequested">;
 
 /**
  * A Claude thread's mod UI, with its panes mirrored as right-panel tabs. Other providers have
@@ -25,6 +25,7 @@ export function useModUi(
       .data ?? null;
   const seen = useRef<{ readonly threadKey: string; roster: Roster | null } | null>(null);
   const panes = view?.panes;
+  const reveal = view?.reveal ?? null;
   const focusRequested = view?.focusRequested ?? null;
   const subscribed = input !== null;
 
@@ -40,11 +41,11 @@ export function useModUi(
       return;
     }
     if (panes === undefined) return;
-    const roster = { panes, focusRequested };
-    const reveal = modPaneRevealKey(seen.current.roster, roster);
+    const roster = { panes, reveal, focusRequested };
+    const revealKey = modPaneRevealKey(seen.current.roster, roster);
     seen.current.roster = roster;
-    store.reconcileModPaneSurfaces(threadRef, panes, reveal);
-  }, [threadRef, subscribed, panes, focusRequested]);
+    store.reconcileModPaneSurfaces(threadRef, panes, revealKey);
+  }, [threadRef, subscribed, panes, reveal, focusRequested]);
 
   return view;
 }

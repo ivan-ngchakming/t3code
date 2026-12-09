@@ -209,6 +209,83 @@ describe("ModUiState statuses", () => {
   );
 });
 
+describe("ModUiState mod commands", () => {
+  const WAVES = { name: "waves", description: "Show the Waves pane" };
+  const FLOW_COMMAND = { name: "flow", description: "Show the Flow pane" };
+  const OTHER = ThreadId.make("thread-mod-ui-other");
+
+  it.effect("lists the commands the thread's query registered, and a later query's", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { hub, fake } = yield* setup;
+        yield* hub.commands(THREAD, fake.query, [WAVES]);
+        const { snapshot, pull } = yield* subscribe(hub);
+        assert.deepStrictEqual(snapshot.commands, [WAVES]);
+        yield* hub.endQuery(THREAD, fake.query);
+        const next = makeFakeQuery();
+        yield* hub.startQuery(THREAD, next.query, { replacing: false });
+        yield* hub.commands(THREAD, next.query, [WAVES, FLOW_COMMAND]);
+        assert.deepStrictEqual(latestOf(yield* pull, "roster")?.commands, [WAVES, FLOW_COMMAND]);
+      }),
+    ),
+  );
+
+  it.effect(
+    "keeps the commands while paused, since the next turn's process registers them again",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { hub, fake } = yield* setup;
+          yield* hub.commands(THREAD, fake.query, [WAVES]);
+          yield* hub.endQuery(THREAD, fake.query);
+          assert.deepStrictEqual((yield* subscribe(hub)).snapshot.commands, [WAVES]);
+        }),
+      ),
+  );
+
+  it.effect("gives a resumed thread the latest query's commands until its own report", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { hub, fake } = yield* setup;
+        yield* hub.commands(THREAD, fake.query, [WAVES]);
+        yield* hub.endQuery(THREAD, fake.query);
+        const other = makeFakeQuery();
+        yield* hub.startQuery(OTHER, other.query, { replacing: false });
+        yield* hub.commands(OTHER, other.query, [FLOW_COMMAND]);
+        yield* hub.startQuery(THREAD, makeFakeQuery().query, { replacing: false });
+        assert.deepStrictEqual((yield* subscribe(hub)).snapshot.commands, [FLOW_COMMAND]);
+      }),
+    ),
+  );
+
+  it.effect("gives a thread with no query yet the commands the latest query registered", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const hub = ModUiState.make();
+        const pull = yield* Stream.toPull(hub.subscribe(OTHER));
+        const [first] = yield* pull;
+        assert.deepStrictEqual(first?.type === "snapshot" ? first.commands : null, []);
+        const fake = makeFakeQuery();
+        yield* hub.startQuery(THREAD, fake.query, { replacing: false });
+        yield* hub.commands(THREAD, fake.query, [WAVES]);
+        assert.deepStrictEqual(latestOf(yield* pull, "roster")?.commands, [WAVES]);
+      }),
+    ),
+  );
+
+  it.effect("drops commands from a query that is not the current one", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { hub, fake } = yield* setup;
+        const next = makeFakeQuery();
+        yield* hub.startQuery(THREAD, next.query, { replacing: true });
+        yield* hub.commands(THREAD, fake.query, [WAVES]);
+        assert.deepStrictEqual((yield* subscribe(hub)).snapshot.commands, []);
+      }),
+    ),
+  );
+});
+
 describe("ModUiState roster", () => {
   it.effect("lists an opened pane in the snapshot", () =>
     Effect.scoped(
@@ -220,6 +297,120 @@ describe("ModUiState roster", () => {
           { key: FLOW, plugin: "matt-flow", id: "matt-flow", title: "Flow" },
         ]);
         assert.isFalse(snapshot.paused);
+      }),
+    ),
+  );
+
+  it.effect("reveals a pane the mod opens or shows, and not one it already showed", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { hub, fake } = yield* setup;
+        const probe = { id: "probe", plugin: "probe", title: "Probe" };
+        yield* hub.push(THREAD, fake.query, panesPush([FLOW_PANE]));
+        const { snapshot, pull } = yield* subscribe(hub);
+        assert.strictEqual(snapshot.reveal?.key, FLOW);
+        yield* hub.push(THREAD, fake.query, panesPush([FLOW_PANE, probe]));
+        const opened = latestOf(yield* pull, "roster")?.reveal;
+        assert.strictEqual(opened?.key, "probe:probe");
+        yield* hub.push(THREAD, fake.query, {
+          ...panesPush([FLOW_PANE, probe]),
+          shown_id: FLOW_PANE.id,
+        });
+        const shownAgain = latestOf(yield* pull, "roster")?.reveal;
+        assert.strictEqual(shownAgain?.key, FLOW);
+        assert.notStrictEqual(shownAgain?.seq, opened?.seq);
+        yield* hub.push(THREAD, fake.query, statusPush("p", "x"));
+        yield* hub.push(THREAD, fake.query, {
+          ...panesPush([FLOW_PANE, probe]),
+          shown_id: FLOW_PANE.id,
+          focus_requested_id: null,
+          rows: 1,
+        });
+        assert.strictEqual((yield* subscribe(hub)).snapshot.reveal?.seq, shownAgain?.seq);
+      }),
+    ),
+  );
+
+  it.effect("reveals no known pane when a new process ends a pause with another shown", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { hub, fake } = yield* setup;
+        const probe = { id: "probe", plugin: "probe", title: "Probe" };
+        yield* hub.push(THREAD, fake.query, {
+          ...panesPush([FLOW_PANE, probe]),
+          shown_id: FLOW_PANE.id,
+        });
+        const before = (yield* subscribe(hub)).snapshot.reveal;
+        yield* hub.endQuery(THREAD, fake.query);
+        const next = makeFakeQuery();
+        // The new process reopened both panes at startup and showed the other one last.
+        next.answerWith((request) =>
+          request.subtype === "ui_panes"
+            ? Effect.succeed(panesPush([FLOW_PANE, probe]))
+            : defaultAnswer(request),
+        );
+        yield* hub.startQuery(THREAD, next.query, { replacing: false });
+        yield* hub.attach(THREAD, next.query);
+        yield* hub.attachSettled(THREAD);
+        const after = (yield* subscribe(hub)).snapshot;
+        assert.isFalse(after.paused);
+        assert.deepStrictEqual(after.reveal, before);
+      }),
+    ),
+  );
+
+  it.effect(
+    "keeps a resumed process's first roster from revealing a known pane after a close",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { hub, fake } = yield* setup;
+          const probe = { id: "probe", plugin: "probe", title: "Probe" };
+          const other = { id: "other", plugin: "other", title: "Other" };
+          yield* hub.push(THREAD, fake.query, {
+            ...panesPush([FLOW_PANE, probe, other]),
+            shown_id: FLOW_PANE.id,
+          });
+          const before = (yield* subscribe(hub)).snapshot.reveal;
+          yield* hub.endQuery(THREAD, fake.query);
+          const next = makeFakeQuery();
+          next.answerWith((request) =>
+            request.subtype === "ui_panes"
+              ? Effect.fail(new FakeCliError({ message: "no roster" }))
+              : defaultAnswer(request),
+          );
+          yield* hub.startQuery(THREAD, next.query, { replacing: false });
+          yield* hub.attach(THREAD, next.query);
+          yield* hub.attachSettled(THREAD);
+          yield* hub.close({ threadId: THREAD, paneKey: "other:other" });
+          yield* hub.push(THREAD, next.query, panesPush([FLOW_PANE, probe]));
+          assert.deepStrictEqual((yield* subscribe(hub)).snapshot.reveal, before);
+        }),
+      ),
+  );
+
+  it.effect("reveals no known pane when a roster read fails and the new process pushes later", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { hub, fake } = yield* setup;
+        const probe = { id: "probe", plugin: "probe", title: "Probe" };
+        yield* hub.push(THREAD, fake.query, {
+          ...panesPush([FLOW_PANE, probe]),
+          shown_id: FLOW_PANE.id,
+        });
+        const before = (yield* subscribe(hub)).snapshot.reveal;
+        yield* hub.endQuery(THREAD, fake.query);
+        const next = makeFakeQuery();
+        next.answerWith((request) =>
+          request.subtype === "ui_panes"
+            ? Effect.fail(new FakeCliError({ message: "no roster" }))
+            : defaultAnswer(request),
+        );
+        yield* hub.startQuery(THREAD, next.query, { replacing: false });
+        yield* hub.attach(THREAD, next.query);
+        yield* hub.attachSettled(THREAD);
+        yield* hub.push(THREAD, next.query, panesPush([FLOW_PANE, probe]));
+        assert.deepStrictEqual((yield* subscribe(hub)).snapshot.reveal, before);
       }),
     ),
   );

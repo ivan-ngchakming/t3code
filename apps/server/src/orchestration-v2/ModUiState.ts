@@ -1,11 +1,13 @@
 import {
   MOD_UI_NODE_TYPES,
   type ModUiCloseInput,
+  type ModUiCommands,
   type ModUiNode,
   type ModUiPane,
   type ModUiPaneKey,
   type ModUiPaneTree,
   type ModUiPaneViewInput,
+  type ModUiReveal,
   type ModUiPressInput,
   type ModUiStatuses,
   type ModUiUpdate,
@@ -90,7 +92,13 @@ interface ThreadState {
   attachFailed: boolean;
   paused: boolean;
   statuses: Map<string, string>;
+  /** Null until this thread's query reports its commands; the latest query's stand in. */
+  commands: ModUiCommands | null;
   panes: ReadonlyArray<ModUiPane>;
+  shown: ModUiPaneKey | null;
+  /** No roster from the current query yet: its `shown_id` is not the mod showing a pane. */
+  newProcess: boolean;
+  reveal: ModUiReveal | null;
   focusRequested: ModUiPaneKey | null;
   trees: Map<ModUiPaneKey, ModUiPaneTree>;
   readonly renders: Map<ModUiPaneKey, PaneRender>;
@@ -113,6 +121,12 @@ export class ModUiHub extends Context.Service<
     /** Sends `ui_attach`; the query counts as attached from its success answer. */
     readonly attach: (threadId: ThreadId, query: ModUiQuery) => Effect.Effect<void>;
     readonly isAttached: (threadId: ThreadId, query: ModUiQuery) => Effect.Effect<boolean>;
+    /** The slash commands mods registered in the query's session. */
+    readonly commands: (
+      threadId: ThreadId,
+      query: ModUiQuery,
+      commands: ModUiCommands,
+    ) => Effect.Effect<void>;
     /** A `system` message whose subtype starts with `ui_`. */
     readonly push: (threadId: ThreadId, query: ModUiQuery, message: unknown) => Effect.Effect<void>;
     /** The query's process ended: keep the last view read-only until the next query. */
@@ -237,6 +251,9 @@ export const make = (): ModUiHub["Service"] => {
   const threads = new Map<ThreadId, ThreadState>();
   let nextViewer = 0;
   let nextViewSeq = 0;
+  let nextRevealSeq = 0;
+  // Mods load from the user's settings, so a thread with no query yet most likely gets these.
+  let latestCommands: ModUiCommands = [];
 
   const stateOf = (threadId: ThreadId): ThreadState => {
     let state = threads.get(threadId);
@@ -248,7 +265,11 @@ export const make = (): ModUiHub["Service"] => {
         attachFailed: false,
         paused: false,
         statuses: new Map(),
+        commands: null,
         panes: [],
+        shown: null,
+        newProcess: true,
+        reveal: null,
         focusRequested: null,
         trees: new Map(),
         renders: new Map(),
@@ -263,7 +284,11 @@ export const make = (): ModUiHub["Service"] => {
 
   const notify = (
     state: ThreadState,
-    part: { readonly statuses?: true; readonly roster?: true; readonly pane?: ModUiPaneKey },
+    part: {
+      readonly statuses?: true;
+      readonly roster?: true;
+      readonly pane?: ModUiPaneKey;
+    },
   ) => {
     for (const subscriber of state.subscribers) {
       if (part.statuses) subscriber.statuses = true;
@@ -275,8 +300,11 @@ export const make = (): ModUiHub["Service"] => {
 
   const statusesOf = (state: ThreadState): ModUiStatuses =>
     Object.fromEntries([...state.statuses].toSorted(([a], [b]) => a.localeCompare(b)));
+  const commandsOf = (state: ThreadState) => state.commands ?? latestCommands;
   const rosterOf = (state: ThreadState) => ({
     panes: state.panes,
+    reveal: state.reveal,
+    commands: commandsOf(state),
     focusRequested: state.focusRequested,
     paused: state.paused,
   });
@@ -401,7 +429,10 @@ export const make = (): ModUiHub["Service"] => {
     state.rosterVersion++;
     state.paused = false;
     state.statuses = new Map();
+    state.commands = null;
     state.panes = [];
+    state.shown = null;
+    state.reveal = null;
     state.focusRequested = null;
     state.trees = new Map();
     state.renders.clear();
@@ -409,9 +440,11 @@ export const make = (): ModUiHub["Service"] => {
   };
 
   // Runs inside the push, close or attach that brought the roster, under that span.
+  // `fromCli`: false for T3's own roster after a close, which is not the process's first.
   const applyRoster = Effect.fnUntraced(function* (
     state: ThreadState,
     message: Record<string, unknown>,
+    fromCli = true,
   ) {
     // A paused view waits for the next query's roster after its attach.
     if (state.paused && !state.attached && !state.attachFailed) return;
@@ -423,6 +456,14 @@ export const make = (): ModUiHub["Service"] => {
     state.panes = panes;
     // Without an attach nothing can be pressed, so a paused view stays read-only.
     state.paused = state.paused && !state.attached;
+    const shown = panes.find((pane) => pane.id === message.shown_id)?.key ?? null;
+    const revealed =
+      !state.newProcess && shown !== null && shown !== state.shown
+        ? shown
+        : panes.findLast((pane) => !previous.has(pane.key))?.key;
+    if (revealed !== undefined) state.reveal = { key: revealed, seq: ++nextRevealSeq };
+    state.shown = shown;
+    if (fromCli) state.newProcess = false;
     const focusId = message.focus_requested_id;
     const focused = panes.find((pane) => pane.id === focusId);
     state.focusRequested = state.attached && focused !== undefined ? focused.key : null;
@@ -458,6 +499,12 @@ export const make = (): ModUiHub["Service"] => {
       Effect.sync(() => {
         const state = stateOf(threadId);
         if (replacing) reset(state);
+        else if (state.commands !== null) {
+          // Until this process reports, the latest query's list stands in, not the last process's.
+          state.commands = null;
+          notify(state, { roster: true });
+        }
+        state.newProcess = true;
         state.query = query;
         state.attached = false;
         state.attachFailed = false;
@@ -520,6 +567,22 @@ export const make = (): ModUiHub["Service"] => {
       Effect.sync(() => {
         const state = stateOf(threadId);
         return state.query === query && state.attached;
+      }),
+
+    commands: (threadId, query, commands) =>
+      Effect.sync(() => {
+        const state = stateOf(threadId);
+        if (state.query !== query) return;
+        const same = (left: ModUiCommands) => JSON.stringify(left) === JSON.stringify(commands);
+        const ownChanged = !same(commandsOf(state));
+        const latestChanged = !same(latestCommands);
+        state.commands = commands;
+        latestCommands = commands;
+        if (ownChanged) notify(state, { roster: true });
+        if (!latestChanged) return;
+        for (const other of threads.values()) {
+          if (other !== state && other.commands === null) notify(other, { roster: true });
+        }
       }),
 
     push: Effect.fn("ModUiHub.push")(function* (threadId, query, message) {
@@ -621,6 +684,17 @@ export const make = (): ModUiHub["Service"] => {
             Stream.ensuring(
               Effect.suspend(() => {
                 state.subscribers.delete(subscriber);
+                // Drafts subscribe too; forget a thread that never had anything to show.
+                if (
+                  state.query === null &&
+                  state.subscribers.size === 0 &&
+                  state.commands === null &&
+                  state.panes.length === 0 &&
+                  state.statuses.size === 0 &&
+                  threads.get(threadId) === state
+                ) {
+                  threads.delete(threadId);
+                }
                 return Effect.forEach(subscriber.views.keys(), (key) => followViews(state, key), {
                   discard: true,
                 });
@@ -715,10 +789,16 @@ export const make = (): ModUiHub["Service"] => {
       if (!Predicate.isObject(answer) || answer.closed !== true || !state.panes.includes(pane)) {
         return;
       }
-      yield* applyRoster(state, {
-        panes: state.panes.filter((listed) => listed.key !== pane.key),
-        focus_requested_id: null,
-      });
+      const panes = state.panes.filter((listed) => listed.key !== pane.key);
+      yield* applyRoster(
+        state,
+        {
+          panes,
+          shown_id: panes.find((listed) => listed.key === state.shown)?.id ?? null,
+          focus_requested_id: null,
+        },
+        false,
+      );
     }),
 
     attachSettled: (threadId) => settle(stateOf(threadId).attachFiber),

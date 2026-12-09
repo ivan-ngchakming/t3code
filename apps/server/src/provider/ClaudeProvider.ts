@@ -407,6 +407,15 @@ function parseClaudeInitializationCommands(
   );
 }
 
+/** Only commands a mod registers carry `plugin`; the SDK's `SlashCommand` type omits it. */
+export function parseClaudeModCommands(
+  commands: ReadonlyArray<ClaudeSlashCommand> | undefined,
+): ReadonlyArray<ServerProviderSlashCommand> {
+  return parseClaudeInitializationCommands(
+    commands?.filter((command) => typeof Reflect.get(command, "plugin") === "string"),
+  );
+}
+
 function dedupeSlashCommands(
   commands: ReadonlyArray<ServerProviderSlashCommand>,
 ): ReadonlyArray<ServerProviderSlashCommand> {
