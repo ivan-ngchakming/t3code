@@ -50,7 +50,7 @@ export class ShellCommandDelivery extends Context.Reference<ShellCommandDelivery
 
 function resultRecord(result: ShellCommandResult): TerminalContextRecord {
   const label = sanitizeComposerContextLabel(
-    `! ${Array.from(result.command)
+    `!${Array.from(result.command)
       .slice(0, 80)
       .join("")
       .replace(/[[\]\\]/g, "")}`,

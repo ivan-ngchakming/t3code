@@ -23058,5 +23058,9 @@
   "9cbfb8fc9be6b579": ["Siguiendo las solicitudes de incorporación ", ["references"]],
   "8aa9ad39cfb09049": "El relay está limitando las actualizaciones de actividad del agente de este entorno.",
   "590376d35ba7ccae": "En pausa hasta el próximo turno",
-  "eba2418899c271df": "Este panel es demasiado grande o no es válido para mostrarse"
+  "eba2418899c271df": "Este panel es demasiado grande o no es válido para mostrarse",
+  "fcefa5930e24ef4a": "Enviar los resultados de ! al agente al instante",
+  "7fe8926898773b69": "Cuando termina un comando !, envía su salida al agente. Desactivado: se envía con tu próximo mensaje.",
+  "93ef43182c447ac6": "Restablecer el envío inmediato de resultados de ! al valor predeterminado",
+  "66ffaaf9465fa424": "shell bang comando salida terminal ejecutar enviar agente automáticamente"
 }

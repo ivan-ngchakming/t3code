@@ -898,6 +898,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("enter return command ctrl multiline prompt new line composer")],
   },
   {
+    id: "shell-results-send-on-finish",
+    title: msg("Send ! results to the agent right away"),
+    to: "/settings/chat",
+    searchTerms: [msg("shell bang command output terminal run send agent automatically")],
+  },
+  {
     id: "follow-up-behavior",
     title: msg("Follow-up behavior"),
     to: "/settings/chat",

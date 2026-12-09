@@ -22772,5 +22772,9 @@
   "9cbfb8fc9be6b579": ["Watching pull requests ", ["references"]],
   "8aa9ad39cfb09049": "Relay is limiting agent activity updates from this environment.",
   "590376d35ba7ccae": "Paused until the next turn",
-  "eba2418899c271df": "This pane is too large or invalid to draw"
+  "eba2418899c271df": "This pane is too large or invalid to draw",
+  "fcefa5930e24ef4a": "Send ! results to the agent right away",
+  "7fe8926898773b69": "When a ! command ends, send its output to the agent. Off: it goes with your next message.",
+  "93ef43182c447ac6": "Reset sending ! results right away to default",
+  "66ffaaf9465fa424": "shell bang command output terminal run send agent automatically"
 }

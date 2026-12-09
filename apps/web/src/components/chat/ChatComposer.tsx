@@ -2539,7 +2539,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       setComposerCursor(0);
       void runShellCommand({
         environmentId,
-        input: { threadId: activeThreadId, command },
+        input: {
+          threadId: activeThreadId,
+          command,
+          sendOnFinish: settings.shellResultsSendOnFinish,
+        },
       }).then((result) => {
         if (result._tag !== "Failure") return;
         // A refused command comes back for a retry, unless the user typed something since.
@@ -4627,6 +4631,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       showMobilePendingAnswerActions && "max-sm:pb-12",
                       shellMode && "ps-4 font-mono",
                     )}
+                    {...(shellMode ? { placeholderClassName: "ps-4 font-mono" } : {})}
                     onChange={onPromptChangeStable}
                     onCommandKeyDown={onComposerCommandKeyStable}
                     onPageScrollKeyDown={onPageScrollKeyDown}

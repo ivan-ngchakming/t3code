@@ -10,6 +10,7 @@ import {
   ShellCommandRunInput,
   ThreadId,
   type ShellCommandError,
+  type ShellCommandResult,
   type ShellCommandStreamEvent,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
@@ -488,6 +489,17 @@ describe("ShellCommandService", () => {
       }).pipe(Effect.scoped, Effect.provide(layer)),
     );
 
+    it.live("discard_during_send_refused: a result a message is carrying stays until settled", () =>
+      Effect.gen(function* () {
+        const service = yield* makeService(yield* fixture);
+        const result = yield* runToResult(service, "echo secret");
+        expect(yield* service.claim(THREAD, "message")).toEqual([result]);
+        yield* service.discard({ threadId: THREAD, resultId: result.resultId });
+        yield* service.settle(THREAD, "message", { delivered: [], read: false });
+        expect(yield* service.claim(THREAD, "next")).toEqual([result]);
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+    );
+
     it.live("flood_output_bounded: a slow client gets the latest tail, never a backlog", () =>
       Effect.gen(function* () {
         const service = yield* makeService(yield* fixture, { liveIntervalMs: 100 });
@@ -660,6 +672,134 @@ describe("ShellCommandService", () => {
         const after = (yield* subscriber(service)).snapshot;
         expect(after.pending.map((result) => result.command)).toEqual(["echo 4", "echo 5"]);
         expect(after.dropped).toBe(0);
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+    );
+  });
+
+  describe("send on finish", () => {
+    /** A `send` that takes the pending results, as the server's message would, and records them. */
+    const sender = Effect.gen(function* () {
+      const sent: string[][] = [];
+      const first = yield* Deferred.make<ReadonlyArray<string>>();
+      const send: NonNullable<ShellCommandServiceOptions["send"]> = (threadId, delivery) =>
+        Effect.gen(function* () {
+          const claimId = `send-${sent.length}`;
+          const results = yield* delivery.claim(threadId, claimId);
+          const ids = results.map((result) => result.resultId);
+          sent.push(ids);
+          yield* delivery.settle(threadId, claimId, { delivered: ids, read: true });
+          yield* Deferred.succeed(first, ids);
+        });
+      return { sent, first, send };
+    });
+    const runAs = { sendsMessages: true };
+
+    it.live("send_on_finish_when_idle: a finished run is sent once, with no follow-up", () =>
+      Effect.gen(function* () {
+        const { sent, first, send } = yield* sender;
+        const service = yield* makeService(yield* fixture, { send });
+        const client = yield* subscriber(service);
+        yield* service.run({ threadId: THREAD, command: "echo hi" }, runAs);
+        const { result } = yield* client.until("result-added");
+        expect(yield* Deferred.await(first)).toEqual([result.resultId]);
+        expect((yield* client.until("results-removed")).resultIds).toEqual([result.resultId]);
+        expect(sent).toEqual([[result.resultId]]);
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+    );
+
+    it.live("stop_and_failure_send: `false` and a stopped run are both sent", () =>
+      Effect.gen(function* () {
+        const { sent, send } = yield* sender;
+        const service = yield* makeService(yield* fixture, { send });
+        const client = yield* subscriber(service);
+        yield* service.run({ threadId: THREAD, command: "false" }, runAs);
+        const failed = (yield* client.until("result-added")).result;
+        yield* client.until("results-removed");
+        yield* service.run({ threadId: THREAD, command: "echo ready; sleep 100" }, runAs);
+        yield* client.until("output", (event) => event.output.includes("ready"));
+        yield* service.stop({ threadId: THREAD });
+        const stopped = (yield* client.until("result-added")).result;
+        expect(stopped.end).toEqual({ type: "stopped", stuck: false });
+        yield* client.until("results-removed");
+        expect(sent).toEqual([[failed.resultId], [stopped.resultId]]);
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+    );
+
+    it.live(
+      "setting_off_holds_result: `sendOnFinish: false` keeps the result for the next message",
+      () =>
+        Effect.gen(function* () {
+          const { sent, send } = yield* sender;
+          const service = yield* makeService(yield* fixture, { send });
+          const client = yield* subscriber(service);
+          yield* service.run({ threadId: THREAD, command: "echo hi", sendOnFinish: false }, runAs);
+          const { result } = yield* client.until("result-added");
+          yield* Effect.yieldNow;
+          expect(sent).toEqual([]);
+          expect(yield* service.claim(THREAD, "next-message")).toEqual([result]);
+        }).pipe(Effect.scoped, Effect.provide(layer)),
+    );
+
+    it.live("runner_without_send_scope_holds_result: no message rights, no send", () =>
+      Effect.gen(function* () {
+        const { sent, send } = yield* sender;
+        const service = yield* makeService(yield* fixture, { send });
+        const client = yield* subscriber(service);
+        yield* service.run({ threadId: THREAD, command: "echo hi" }, { sendsMessages: false });
+        const { result } = yield* client.until("result-added");
+        yield* Effect.yieldNow;
+        expect(sent).toEqual([]);
+        expect(yield* service.claim(THREAD, "next-message")).toEqual([result]);
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+    );
+
+    it.live("pending_results_ride_along: a held result goes with the next run's send", () =>
+      Effect.gen(function* () {
+        const { sent, first, send } = yield* sender;
+        const service = yield* makeService(yield* fixture, { send });
+        const client = yield* subscriber(service);
+        yield* service.run({ threadId: THREAD, command: "echo one", sendOnFinish: false }, runAs);
+        const held = (yield* client.until("result-added")).result;
+        yield* service.run({ threadId: THREAD, command: "echo two" }, runAs);
+        const next = (yield* client.until("result-added")).result;
+        expect(yield* Deferred.await(first)).toEqual([held.resultId, next.resultId]);
+        expect(sent).toHaveLength(1);
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+    );
+
+    it.live("two_clients_one_send: two viewers, one send", () =>
+      Effect.gen(function* () {
+        const { sent, first, send } = yield* sender;
+        const service = yield* makeService(yield* fixture, { send });
+        const web = yield* subscriber(service);
+        const desktop = yield* subscriber(service);
+        yield* service.run({ threadId: THREAD, command: "echo hi" }, runAs);
+        const { result } = yield* web.until("result-added");
+        yield* desktop.until("result-added");
+        yield* Deferred.await(first);
+        yield* web.until("results-removed");
+        yield* desktop.until("results-removed");
+        expect(sent).toEqual([[result.resultId]]);
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+    );
+
+    it.live("discard_before_send: a result discarded before the send claims it is not sent", () =>
+      Effect.gen(function* () {
+        const gate = yield* Deferred.make<void>();
+        const claimed = yield* Deferred.make<ReadonlyArray<ShellCommandResult>>();
+        const service = yield* makeService(yield* fixture, {
+          send: (threadId, delivery) =>
+            Deferred.await(gate).pipe(
+              Effect.andThen(delivery.claim(threadId, "send")),
+              Effect.flatMap((results) => Deferred.succeed(claimed, results)),
+            ),
+        });
+        const client = yield* subscriber(service);
+        yield* service.run({ threadId: THREAD, command: "echo secret" }, runAs);
+        const { result } = yield* client.until("result-added");
+        yield* service.discard({ threadId: THREAD, resultId: result.resultId });
+        yield* Deferred.succeed(gate, undefined);
+        expect(yield* Deferred.await(claimed)).toEqual([]);
       }).pipe(Effect.scoped, Effect.provide(layer)),
     );
   });

@@ -1,4 +1,6 @@
 import {
+  CommandId,
+  MessageId,
   ShellCommandError,
   type ShellCommandDiscardInput,
   type ShellCommandEnd,
@@ -34,7 +36,8 @@ import {
   TerminalManager as TerminalManagerService,
   type TerminalManager,
 } from "../terminal/Manager.ts";
-import type { ShellCommandDeliveryShape } from "./ShellCommandDelivery.ts";
+import * as ThreadMessageIntake from "../orchestration-v2/ThreadMessageIntake.ts";
+import { ShellCommandDelivery, type ShellCommandDeliveryShape } from "./ShellCommandDelivery.ts";
 import { ShellOutput, shellRecord } from "./shellOutput.ts";
 
 const STOP_GRACE_MS = 3_000;
@@ -66,10 +69,16 @@ export interface ShellCommandServiceOptions {
   readonly perThreadPending?: number;
   readonly globalPending?: number;
   readonly signalGroup?: (pid: number, signal: NodeJS.Signals) => void;
+  /** Sends the thread's pending results to the agent, taking them through `delivery`. */
+  readonly send?: (threadId: ThreadId, delivery: ShellCommandDeliveryShape) => Effect.Effect<void>;
 }
 
 export interface ShellCommandServiceShape {
-  readonly run: (input: ShellCommandRunInput) => Effect.Effect<void, ShellCommandError>;
+  /** `sender.sendsMessages`: the person running it may send messages to the agent. */
+  readonly run: (
+    input: ShellCommandRunInput,
+    sender?: { readonly sendsMessages: boolean },
+  ) => Effect.Effect<void, ShellCommandError>;
   readonly stop: (input: ShellCommandStopInput) => Effect.Effect<void>;
   readonly discard: (input: ShellCommandDiscardInput) => Effect.Effect<void>;
   readonly subscribe: (input: ShellCommandSubscribeInput) => Stream.Stream<ShellCommandStreamEvent>;
@@ -105,6 +114,8 @@ export function threadEventEndsShellCommands(event: {
 interface ActiveRun {
   runId: string;
   readonly command: string;
+  /** The result goes to the agent when the run ends. */
+  readonly send: boolean;
   startedAt: string;
   output: ShellOutput;
   stopping: boolean;
@@ -322,6 +333,9 @@ export const make = Effect.fn("ShellCommandService.make")(function* (
         end,
         record,
       });
+      if (run.send && options.send !== undefined) {
+        runFork(options.send(threadId, { claim, settle }));
+      }
     };
 
     const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
@@ -368,10 +382,10 @@ export const make = Effect.fn("ShellCommandService.make")(function* (
     });
   };
 
-  const run: ShellCommandServiceShape["run"] = Effect.fn("ShellCommandService.run")(function* ({
-    threadId,
-    command,
-  }) {
+  const run: ShellCommandServiceShape["run"] = Effect.fn("ShellCommandService.run")(function* (
+    { threadId, command, sendOnFinish },
+    sender,
+  ) {
     if (options.platform === "win32") {
       return yield* new ShellCommandError({ reason: "unsupported-host" });
     }
@@ -380,6 +394,7 @@ export const make = Effect.fn("ShellCommandService.make")(function* (
     const active: ActiveRun = {
       runId: "",
       command,
+      send: sendOnFinish !== false && sender?.sendsMessages === true,
       startedAt: "",
       output: new ShellOutput(command),
       stopping: false,
@@ -444,7 +459,8 @@ export const make = Effect.fn("ShellCommandService.make")(function* (
       const state = threads.get(threadId);
       if (state === undefined) return;
       const index = state.pending.findIndex((result) => result.resultId === resultId);
-      if (index === -1) return;
+      // A message is carrying it right now; removing the card would not take it back.
+      if (index === -1 || state.pending[index]!.claimedBy !== undefined) return;
       state.pending.splice(index, 1);
       pendingTotal -= 1;
       broadcast(state, { type: "results-removed", resultIds: [resultId], dropped: state.dropped });
@@ -581,6 +597,7 @@ export const layer = Layer.effect(
     const engine = yield* Orchestrator.OrchestratorV2;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const platform = yield* HostProcess.Platform;
+    const random = yield* SecureRandom.SecureRandom;
     const service = yield* make({
       resolveThread: Effect.fn("ShellCommandService.resolveThread")(
         function* (threadId: ThreadId) {
@@ -603,6 +620,21 @@ export const layer = Layer.effect(
       // On Linux the server's spawner is the process launcher, so a run never forks the server.
       spawn: platform === "linux" ? LaunchedChild.makeLaunch(spawner) : LaunchedChild.spawnNative,
       platform,
+      send: Effect.fn("ShellCommandService.send")(function* (threadId, delivery) {
+        const id = yield* random.uuidV4();
+        yield* ThreadMessageIntake.sendShellCommandResults({
+          threadId,
+          commandId: CommandId.make(`shell-command:${id}`),
+          messageId: MessageId.make(`shell-command:${id}`),
+        }).pipe(
+          Effect.provideService(ShellCommandDelivery, delivery),
+          Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+          // A refused send leaves the results pending for the next message.
+          Effect.catch((error) =>
+            Effect.logWarning("sending a shell command result failed", error),
+          ),
+        );
+      }),
     });
     yield* Stream.runForEach(engine.streamDomainEvents, (event) =>
       threadEventEndsShellCommands(event) ? service.clearThread(event.threadId) : Effect.void,

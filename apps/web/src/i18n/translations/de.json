@@ -23133,5 +23133,9 @@
   "9cbfb8fc9be6b579": ["Pull Requests ", ["references"], " werden beobachtet"],
   "8aa9ad39cfb09049": "Das Relay begrenzt Agentenaktivitäts-Updates von dieser Umgebung.",
   "590376d35ba7ccae": "Pausiert bis zur nächsten Runde",
-  "eba2418899c271df": "Dieser Bereich ist zu groß oder ungültig zum Anzeigen"
+  "eba2418899c271df": "Dieser Bereich ist zu groß oder ungültig zum Anzeigen",
+  "fcefa5930e24ef4a": "!-Ergebnisse sofort an den Agenten senden",
+  "7fe8926898773b69": "Wenn ein !-Befehl endet, seine Ausgabe an den Agenten senden. Aus: Sie geht mit deiner nächsten Nachricht mit.",
+  "93ef43182c447ac6": "Sofortiges Senden von !-Ergebnissen auf Standard zurücksetzen",
+  "66ffaaf9465fa424": "shell bang befehl ausgabe terminal ausführen senden agent automatisch"
 }

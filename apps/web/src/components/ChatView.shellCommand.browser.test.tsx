@@ -79,7 +79,11 @@ function fakeShellCommands() {
   };
 }
 
-async function openThread(name: string, sendShortcut: "enter" | "mod-enter" = "enter") {
+async function openThread(
+  name: string,
+  sendShortcut: "enter" | "mod-enter" = "enter",
+  shellResultsSendOnFinish = true,
+) {
   THREAD = ThreadId.make(`thread-shell-${name}`);
   await using stack = new AsyncDisposableStack();
   stack.use(installFakeEnvironment([threadWithHistory(THREAD, 1)], { acceptCommands: true }));
@@ -88,6 +92,7 @@ async function openThread(name: string, sendShortcut: "enter" | "mod-enter" = "e
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
     sendShortcut,
+    shellResultsSendOnFinish,
   });
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${THREAD}`] }),
@@ -117,7 +122,9 @@ it("enters_shell_mode_on_bang, shell_mode_text_is_literal and enter_runs_command
   expect(page.getByRole("listbox").query()).toBeNull();
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() =>
-    expect(shell.runs).toEqual([{ threadId: THREAD, command: "/usr/bin/env npm i x@1 **a**" }]),
+    expect(shell.runs).toEqual([
+      { threadId: THREAD, command: "/usr/bin/env npm i x@1 **a**", sendOnFinish: true },
+    ]),
   );
   await expect.element(badge()).not.toBeInTheDocument();
   await expect.element(editor).toHaveTextContent("");
@@ -133,7 +140,7 @@ it("enters_shell_mode_on_bang, shell_mode_text_is_literal and enter_runs_command
     },
     dropped: 0,
   });
-  await expect.element(page.getByText("! echo hi")).toBeVisible();
+  await expect.element(page.getByText("!echo hi")).toBeVisible();
   await expect.element(page.getByText("Goes to the agent with your next message")).toBeVisible();
 });
 
@@ -185,6 +192,23 @@ it("shell_mode_respects_send_shortcut: with Cmd+Enter to send, Enter adds a line
   await vi.waitFor(() => expect(draft()?.prompt).toBe("echo a\necho b"));
   await userEvent.keyboard("{ControlOrMeta>}{Enter}{/ControlOrMeta}");
   await vi.waitFor(() =>
-    expect(shell.runs).toEqual([{ threadId: THREAD, command: "echo a\necho b" }]),
+    expect(shell.runs).toEqual([
+      { threadId: THREAD, command: "echo a\necho b", sendOnFinish: true },
+    ]),
   );
+});
+
+it("shell_mode_placeholder_clear_of_badge: empty shell mode shows only the shell placeholder, after the `$`", async () => {
+  const { app } = await openThread("placeholder");
+  await using _app = app;
+  await userEvent.keyboard("!");
+  await expect.element(badge()).toBeVisible();
+  const placeholder = page.getByText("Run a shell command");
+  await expect.element(placeholder).toBeVisible();
+  expect(page.getByText("Ask anything", { exact: false }).query()).toBeNull();
+  // The `$` sits over the start of the line, so the placeholder is inset like the typed text.
+  const text = [...document.querySelectorAll<HTMLElement>(".text-placeholder")].find(
+    (element) => element.textContent === "Run a shell command",
+  );
+  expect(text?.classList.contains("ps-4")).toBe(true);
 });

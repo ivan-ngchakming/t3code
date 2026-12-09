@@ -176,7 +176,7 @@ Type `/` for commands or `$` for skills from the selected environment and provid
 
 ## Run a shell command
 
-On web and desktop, type `!` at the start of an empty message to switch the composer to shell mode, then send a command such as `!git status`. It runs on the thread's machine, in the thread's folder, with the same shell and environment as a terminal. Its output shows above the composer, and goes to the agent with your next message, so you can ask "what changed?". Discard a result first if it printed something you do not want to send.
+On web and desktop, type `!` at the start of an empty message to switch the composer to shell mode, then send a command such as `!git status`. It runs on the thread's machine, in the thread's folder, with the same shell and environment as a terminal. Its output shows above the composer while it runs. When it ends, it goes to the agent by itself and the agent answers. To hold results and ask about them yourself, turn off **Send ! results to the agent right away** in Settings > Chat: each result then waits above the composer and goes with your next message, and you can discard one that printed something you do not want to send.
 
 Press Backspace in an empty composer or Escape to leave shell mode. Commands cannot read input; use a terminal for interactive programs. A thread runs one command at a time, and Stop ends it. Shell commands are not available on Windows hosts or in guest links.
 
