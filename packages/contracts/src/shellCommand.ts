@@ -13,6 +13,8 @@ const ShellCommandResultId = TrimmedNonEmptyString.check(Schema.isMaxLength(64))
 export const ShellCommandRunInput = Schema.Struct({
   threadId: ThreadId,
   command: ShellCommandText,
+  /** Sends the result to the agent when the run ends. Absent means yes. */
+  sendOnFinish: Schema.optional(Schema.Boolean),
 });
 export type ShellCommandRunInput = typeof ShellCommandRunInput.Type;
 

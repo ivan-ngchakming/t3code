@@ -23074,5 +23074,9 @@
   "9cbfb8fc9be6b579": ["Monitorando os pull requests ", ["references"]],
   "8aa9ad39cfb09049": "O relay está limitando as atualizações de atividade do agente deste ambiente.",
   "590376d35ba7ccae": "Pausado até o próximo turno",
-  "eba2418899c271df": "Este painel é grande demais ou inválido para exibir"
+  "eba2418899c271df": "Este painel é grande demais ou inválido para exibir",
+  "fcefa5930e24ef4a": "Enviar resultados de ! ao agente na hora",
+  "7fe8926898773b69": "Quando um comando ! termina, envia a saída ao agente. Desativado: ela vai com sua próxima mensagem.",
+  "93ef43182c447ac6": "Redefinir o envio imediato de resultados de ! para o padrão",
+  "66ffaaf9465fa424": "shell bang comando saída terminal executar enviar agente automaticamente"
 }

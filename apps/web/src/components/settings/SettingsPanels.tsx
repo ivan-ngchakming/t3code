@@ -606,6 +606,9 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? [gt`Rich text composer`]
       : []),
     ...(settings.sendShortcut !== DEFAULT_UNIFIED_SETTINGS.sendShortcut ? [gt`Send shortcut`] : []),
+    ...(settings.shellResultsSendOnFinish !== DEFAULT_UNIFIED_SETTINGS.shellResultsSendOnFinish
+      ? [gt`Send ! results to the agent right away`]
+      : []),
     ...(settings.followUpBehavior !== DEFAULT_UNIFIED_SETTINGS.followUpBehavior
       ? [gt`Follow-up behavior`]
       : []),
@@ -743,6 +746,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       showSkillsInSlashMenu: DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu,
       composerRichTextEnabled: DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled,
       sendShortcut: DEFAULT_UNIFIED_SETTINGS.sendShortcut,
+      shellResultsSendOnFinish: DEFAULT_UNIFIED_SETTINGS.shellResultsSendOnFinish,
       followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
       sideThreadOpenTarget: DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget,
       toolCallVisibility: DEFAULT_UNIFIED_SETTINGS.toolCallVisibility,
@@ -1338,6 +1342,32 @@ export function ChatSettingsPanel() {
                 ))}
               </SelectPopup>
             </Select>
+          }
+        />
+        <SettingsRow
+          {...setting("shell-results-send-on-finish")}
+          description={gt`When a ! command ends, send its output to the agent. Off: it goes with your next message.`}
+          resetAction={
+            settings.shellResultsSendOnFinish !==
+            DEFAULT_UNIFIED_SETTINGS.shellResultsSendOnFinish ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset sending ! results right away to default`}
+                onClick={() =>
+                  updateSettings({
+                    shellResultsSendOnFinish: DEFAULT_UNIFIED_SETTINGS.shellResultsSendOnFinish,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.shellResultsSendOnFinish}
+              onCheckedChange={(checked) =>
+                updateSettings({ shellResultsSendOnFinish: Boolean(checked) })
+              }
+              aria-label={gt`Send ! results to the agent right away`}
+            />
           }
         />
         <AdvancedSettings targetIds={[setting("skills-in-slash-menu").id]}>

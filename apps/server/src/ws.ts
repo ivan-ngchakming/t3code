@@ -2723,9 +2723,10 @@ export const layerWsRpc = (
           ),
         [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) => threadManagement.stopWorkflow(input),
         [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: (input) =>
-          threadManagement
-            .forceStopThread(input)
-            .pipe(Effect.tap(() => shellCommands.clearThread(input.threadId))),
+          // First, so a run that ends during teardown cannot start a new turn.
+          shellCommands
+            .clearThread(input.threadId)
+            .pipe(Effect.andThen(threadManagement.forceStopThread(input))),
         [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: (input) =>
           readWorkflowScript({ scriptPath: input.scriptPath }),
         [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: (input) =>
@@ -4356,7 +4357,10 @@ export const layerWsRpc = (
               (unsubscribe) => Effect.sync(unsubscribe),
             ),
           ),
-        [WS_METHODS.shellCommandRun]: (input) => shellCommands.run(input),
+        [WS_METHODS.shellCommandRun]: (input) =>
+          shellCommands.run(input, {
+            sendsMessages: currentSession.scopes.includes(AuthOrchestrationOperateScope),
+          }),
         [WS_METHODS.shellCommandStop]: (input) => shellCommands.stop(input),
         [WS_METHODS.shellCommandDiscard]: (input) => shellCommands.discard(input),
         [WS_METHODS.shellCommandSubscribe]: (input) => shellCommands.subscribe(input),

@@ -23169,5 +23169,9 @@
   "9cbfb8fc9be6b579": ["Suivi des demandes de fusion ", ["references"]],
   "8aa9ad39cfb09049": "Le relais limite les mises à jour d'activité de l'agent provenant de cet environnement.",
   "590376d35ba7ccae": "En pause jusqu’au prochain tour",
-  "eba2418899c271df": "Ce volet est trop volumineux ou invalide pour être affiché"
+  "eba2418899c271df": "Ce volet est trop volumineux ou invalide pour être affiché",
+  "fcefa5930e24ef4a": "Envoyer les résultats de ! à l'agent immédiatement",
+  "7fe8926898773b69": "Quand une commande ! se termine, envoyer sa sortie à l'agent. Désactivé : elle part avec votre prochain message.",
+  "93ef43182c447ac6": "Réinitialiser l'envoi immédiat des résultats de !",
+  "66ffaaf9465fa424": "shell bang commande sortie terminal exécuter envoyer agent automatiquement"
 }

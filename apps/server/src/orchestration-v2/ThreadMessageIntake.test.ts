@@ -70,6 +70,9 @@ const layerFailingDispatchHandler =
     );
   };
 
+/** A thread that is neither archived, deleted nor moved. */
+const OPEN_THREAD_SHELL = { archivedAt: null, deletedAt: null } as never;
+
 const noPendingRuntimeRequests: ThreadManagementService.ThreadManagementServiceShape["getThreadRecords"] =
   () =>
     Effect.succeed({ runtimeRequests: [] } as unknown as Effect.Success<
@@ -243,6 +246,8 @@ it.effect("a queued /logout edit without provider management must keep an attach
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             dispatch: layerFailingDispatchHandler(captured),
             hasReceipt: (commandId) => Effect.succeed(commandId === "edit-replayed-false"),
+            hasAcceptedReceipt: (commandId) => Effect.succeed(commandId === "edit-replayed-false"),
+            getThreadShell: () => Effect.succeed(OPEN_THREAD_SHELL),
             getThreadRecords: () =>
               Effect.succeed({
                 runs: ["attached", "bare"].map((id) => ({
@@ -335,6 +340,8 @@ const acceptingDispatch = (captured: OrchestrationV2ServerCommand[]) =>
       return Effect.succeed({ storedEvents: [] } as never);
     },
     hasReceipt: () => Effect.succeed(false),
+    hasAcceptedReceipt: () => Effect.succeed(false),
+    getThreadShell: () => Effect.succeed(OPEN_THREAD_SHELL),
     getThreadRecords: noPendingRuntimeRequests,
   });
 
@@ -355,16 +362,16 @@ it.effect(
           version: 1,
           kind: "terminal",
           contextId: expect.any(String),
-          label: "! echo hi",
+          label: "!echo hi",
           terminalId: "shell:r1",
-          terminalLabel: "! echo hi",
+          terminalLabel: "!echo hi",
           lineStart: 1,
           lineEnd: 3,
           text: "$ echo hi\nhi\n[exit 0]",
         },
       ]);
       expect(command.text).toBe(
-        `why?\n\n[! echo hi](t3-context://v1/terminal/${(records[0] as { contextId: string }).contextId})`,
+        `why?\n\n[!echo hi](t3-context://v1/terminal/${(records[0] as { contextId: string }).contextId})`,
       );
       expect(shell.pending.get("thread-shell")).toEqual([]);
       // The next message carries nothing.
@@ -389,6 +396,8 @@ it.effect("a message the server does not accept leaves its `!` results pending",
           }),
         ),
       hasReceipt: () => Effect.succeed(false),
+      hasAcceptedReceipt: () => Effect.succeed(false),
+      getThreadShell: () => Effect.succeed(OPEN_THREAD_SHELL),
       getThreadRecords: noPendingRuntimeRequests,
     });
     yield* dispatchCommand(shellMessage("rejected", "why?")).pipe(
@@ -463,7 +472,7 @@ it("provider_receives_terminal_context: a full 64,000-character record reaches t
     text: message.text,
     records: decoded.records,
   });
-  expect(prompt).toContain("terminal: ! big");
+  expect(prompt).toContain("terminal: !big");
   expect(prompt).toContain("1 | $ big");
   expect(prompt).toContain(`${record.split("\n").length} | [exit 0]`);
 });
@@ -485,6 +494,8 @@ it.effect("a message the server may not have recorded leaves its `!` results pen
                 }),
               ),
             hasReceipt: () => Effect.succeed(false),
+            hasAcceptedReceipt: () => Effect.succeed(false),
+            getThreadShell: () => Effect.succeed(OPEN_THREAD_SHELL),
             getThreadRecords: noPendingRuntimeRequests,
           }),
           failed.layer,
@@ -503,6 +514,8 @@ it.effect("a message the server may not have recorded leaves its `!` results pen
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             dispatch: () => Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
             hasReceipt: () => Effect.succeed(false),
+            hasAcceptedReceipt: () => Effect.succeed(false),
+            getThreadShell: () => Effect.succeed(OPEN_THREAD_SHELL),
             getThreadRecords: noPendingRuntimeRequests,
           }),
           dropped.layer,
@@ -582,6 +595,8 @@ it.effect("results a recorded message carried leave even when its request fails 
         ),
       // The receipt is written once the message is recorded.
       hasReceipt: () => Effect.sync(() => stored),
+      hasAcceptedReceipt: () => Effect.sync(() => stored),
+      getThreadShell: () => Effect.succeed(OPEN_THREAD_SHELL),
       getThreadRecords: noPendingRuntimeRequests,
     });
     yield* dispatchCommand(shellMessage("recorded", "why?")).pipe(
@@ -604,6 +619,7 @@ it.effect("a request dropped while it checks for a replay keeps its `!` results 
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             dispatch: () => Effect.die("not reached"),
             // The replay check hangs until the request drops; the later check answers.
+            hasAcceptedReceipt: () => Effect.succeed(false),
             hasReceipt: () =>
               Deferred.isDone(checking).pipe(
                 Effect.flatMap((asked) =>
@@ -637,6 +653,8 @@ it.effect("a retry that replays the first attempt's receipt carries none of its 
             // The first attempt committed meanwhile; this retry gets its receipt back.
             dispatch: () => Effect.succeed({ storedEvents: [], replayed: true } as never),
             hasReceipt: () => Effect.succeed(false),
+            hasAcceptedReceipt: () => Effect.succeed(false),
+            getThreadShell: () => Effect.succeed(OPEN_THREAD_SHELL),
             getThreadRecords: noPendingRuntimeRequests,
           }),
           shell.layer,
@@ -676,6 +694,8 @@ it.effect("a retry sent while the first attempt still runs claims nothing of its
               }),
             ),
       hasReceipt: () => Effect.sync(() => stored),
+      hasAcceptedReceipt: () => Effect.sync(() => stored),
+      getThreadShell: () => Effect.succeed(OPEN_THREAD_SHELL),
       getThreadRecords: noPendingRuntimeRequests,
     });
     const attempt = dispatchCommand(shellMessage("retry", "why?")).pipe(
@@ -726,6 +746,8 @@ it.effect("a retry waits for the first attempt, then carries what that attempt d
           return Effect.succeed({ storedEvents: [] } as never);
         }),
       hasReceipt: () => Effect.sync(() => stored),
+      hasAcceptedReceipt: () => Effect.sync(() => stored),
+      getThreadShell: () => Effect.succeed(OPEN_THREAD_SHELL),
       getThreadRecords: noPendingRuntimeRequests,
     });
     const attempt = dispatchCommand(shellMessage("waits", "why?")).pipe(
@@ -741,7 +763,218 @@ it.effect("a retry waits for the first attempt, then carries what that attempt d
     yield* Fiber.join(first);
     yield* Fiber.join(retry);
     expect(carried).toHaveLength(1);
-    expect(carried[0]).toContain("! echo hi");
+    expect(carried[0]).toContain("!echo hi");
     expect(shell.pending.get("thread-shell")).toEqual([]);
   }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+const serverSend = (id: string) =>
+  ThreadMessageIntake.sendShellCommandResults({
+    threadId: ThreadId.make("thread-shell"),
+    commandId: CommandId.make(`shell-command:${id}`),
+    messageId: MessageId.make(`shell-command:${id}`),
+  });
+
+it.effect(
+  "send_on_finish_message: the server's send is a user message with no text, queued behind any turn",
+  () =>
+    Effect.gen(function* () {
+      const earlier = shellResult("r0", "git status", "$ git status\nclean\n[exit 0]");
+      const latest = shellResult("r1", "ls", "$ ls\na\n[exit 0]");
+      const shell = pendingShellResults([earlier, latest]);
+      const captured: OrchestrationV2ServerCommand[] = [];
+      yield* serverSend("a").pipe(
+        Effect.provide(Layer.merge(acceptingDispatch(captured), shell.layer)),
+      );
+      expect(captured).toHaveLength(1);
+      const command = captured[0];
+      if (command?.type !== "message.dispatch") throw new Error("Expected a message dispatch.");
+      // A running turn or queued messages keep it in the queue; an idle thread starts it.
+      expect(command).toMatchObject({
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        attachments: [],
+      });
+      // Earlier results that were held ride along, in order, and the text is only their references.
+      const records = command.context?.records ?? [];
+      expect(records.map((record) => (record as { terminalId: string }).terminalId)).toEqual([
+        "shell:r0",
+        "shell:r1",
+      ]);
+      expect(command.text.startsWith("[!git status](t3-context://")).toBe(true);
+      expect(shell.pending.get("thread-shell")).toEqual([]);
+    }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect("server_send_skipped_when_nothing_claimed: no results left, no message", () =>
+  Effect.gen(function* () {
+    const shell = pendingShellResults([]);
+    const captured: OrchestrationV2ServerCommand[] = [];
+    yield* serverSend("empty").pipe(
+      Effect.provide(Layer.merge(acceptingDispatch(captured), shell.layer)),
+    );
+    expect(captured).toEqual([]);
+  }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect(
+  "user_message_claims_first: a user's message that took the results leaves the server nothing",
+  () =>
+    Effect.gen(function* () {
+      const result = shellResult("r1", "ls", "$ ls\n[exit 0]");
+      const shell = pendingShellResults([result]);
+      const captured: OrchestrationV2ServerCommand[] = [];
+      const entered = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      // The user's message is mid-dispatch, its claim open, when the server's send runs.
+      const holding = Layer.mock(ThreadManagementService.ThreadManagementService)({
+        dispatch: (command) => {
+          captured.push(command);
+          return Deferred.succeed(entered, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.as({ storedEvents: [] } as never),
+          );
+        },
+        hasReceipt: () => Effect.succeed(false),
+        hasAcceptedReceipt: () => Effect.succeed(false),
+        getThreadShell: () => Effect.succeed(OPEN_THREAD_SHELL),
+        getThreadRecords: noPendingRuntimeRequests,
+      });
+      const user = yield* dispatchCommand(shellMessage("why", "why?")).pipe(
+        Effect.provide(Layer.merge(holding, shell.layer)),
+        Effect.forkChild,
+      );
+      yield* Deferred.await(entered);
+      yield* serverSend("late").pipe(Effect.provide(Layer.merge(holding, shell.layer)));
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(user);
+      expect(captured.map((command) => command.commandId)).toEqual(["why"]);
+      expect(shell.pending.get("thread-shell")).toEqual([]);
+    }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect("failed_send_keeps_results: a refused server send leaves the results pending", () =>
+  Effect.gen(function* () {
+    const result = shellResult("r1", "ls", "$ ls\n[exit 0]");
+    const shell = pendingShellResults([result]);
+    const rejecting = Layer.mock(ThreadManagementService.ThreadManagementService)({
+      dispatch: (command) =>
+        Effect.fail(
+          new OrchestratorCommandRejectedError({
+            commandId: command.commandId,
+            commandType: command.type,
+          }),
+        ),
+      hasReceipt: () => Effect.succeed(false),
+      hasAcceptedReceipt: () => Effect.succeed(false),
+      getThreadShell: () => Effect.succeed(OPEN_THREAD_SHELL),
+      getThreadRecords: noPendingRuntimeRequests,
+    });
+    yield* serverSend("refused").pipe(
+      Effect.provide(Layer.merge(rejecting, shell.layer)),
+      Effect.result,
+    );
+    expect(shell.pending.get("thread-shell")).toEqual([result]);
+    expect(shell.claims.size).toBe(0);
+  }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect(
+  "refused_with_receipt_keeps_results: a refused message leaves a receipt but carried nothing",
+  () =>
+    Effect.gen(function* () {
+      const result = shellResult("r1", "ls", "$ ls\n[exit 0]");
+      // The orchestrator writes a refused command's receipt while it refuses it.
+      const refused = new Set<string>();
+      const refusing = Layer.mock(ThreadManagementService.ThreadManagementService)({
+        dispatch: (command) =>
+          Effect.sync(() => refused.add(command.commandId)).pipe(
+            Effect.andThen(
+              Effect.fail(
+                new OrchestratorDispatchError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  cause: "A merge-back transfer is pending",
+                }),
+              ),
+            ),
+          ),
+        hasReceipt: (commandId) => Effect.sync(() => refused.has(commandId)),
+        hasAcceptedReceipt: () => Effect.succeed(false),
+        getThreadShell: () => Effect.succeed(OPEN_THREAD_SHELL),
+        getThreadRecords: noPendingRuntimeRequests,
+      });
+      const user = pendingShellResults([result]);
+      yield* dispatchCommand(shellMessage("refused", "why?")).pipe(
+        Effect.provide(Layer.merge(refusing, user.layer)),
+        Effect.result,
+      );
+      expect(user.pending.get("thread-shell")).toEqual([result]);
+      const server = pendingShellResults([result]);
+      yield* serverSend("refused").pipe(
+        Effect.provide(Layer.merge(refusing, server.layer)),
+        Effect.result,
+      );
+      expect(server.pending.get("thread-shell")).toEqual([result]);
+    }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect("archive_during_send: a thread archived after the claim gets no message", () =>
+  Effect.gen(function* () {
+    const shell = pendingShellResults([shellResult("r1", "ls", "$ ls\n[exit 0]")]);
+    const captured: OrchestrationV2ServerCommand[] = [];
+    const archived = Layer.mock(ThreadManagementService.ThreadManagementService)({
+      dispatch: (command) => {
+        captured.push(command);
+        return Effect.succeed({ storedEvents: [] } as never);
+      },
+      hasReceipt: () => Effect.succeed(false),
+      hasAcceptedReceipt: () => Effect.succeed(false),
+      getThreadShell: () =>
+        Effect.succeed({ archivedAt: "2026-12-09T00:00:00.000Z", deletedAt: null } as never),
+      getThreadRecords: noPendingRuntimeRequests,
+    });
+    yield* serverSend("archived").pipe(Effect.provide(Layer.merge(archived, shell.layer)));
+    expect(captured).toEqual([]);
+  }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect(
+  "slash_command_does_not_claim: a `/compact` in flight leaves the results to the server's send",
+  () =>
+    Effect.gen(function* () {
+      const result = shellResult("r1", "ls", "$ ls\n[exit 0]");
+      const shell = pendingShellResults([result]);
+      const captured: OrchestrationV2ServerCommand[] = [];
+      const entered = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const holding = Layer.mock(ThreadManagementService.ThreadManagementService)({
+        dispatch: (command) => {
+          captured.push(command);
+          return command.commandId === "compact"
+            ? Deferred.succeed(entered, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.as({ storedEvents: [] } as never),
+              )
+            : Effect.succeed({ storedEvents: [] } as never);
+        },
+        hasReceipt: () => Effect.succeed(false),
+        hasAcceptedReceipt: () => Effect.succeed(false),
+        getThreadShell: () => Effect.succeed(OPEN_THREAD_SHELL),
+        getThreadRecords: noPendingRuntimeRequests,
+      });
+      const compact = yield* dispatchCommand(shellMessage("compact", "/compact")).pipe(
+        Effect.provide(Layer.merge(holding, shell.layer)),
+        Effect.forkChild,
+      );
+      yield* Deferred.await(entered);
+      yield* serverSend("after-compact").pipe(Effect.provide(Layer.merge(holding, shell.layer)));
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(compact);
+      expect(captured.map((command) => command.commandId)).toEqual([
+        "compact",
+        "shell-command:after-compact",
+      ]);
+      expect(shell.pending.get("thread-shell")).toEqual([]);
+    }).pipe(Effect.provide(layerIntakeTest)),
 );

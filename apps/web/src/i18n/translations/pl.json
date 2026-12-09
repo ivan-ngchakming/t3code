@@ -24699,5 +24699,9 @@
   "9cbfb8fc9be6b579": ["Obserwowanie pull requestów ", ["references"]],
   "8aa9ad39cfb09049": "Relay ogranicza aktualizacje aktywności agenta z tego środowiska.",
   "590376d35ba7ccae": "Wstrzymano do następnej tury",
-  "eba2418899c271df": "Ten panel jest zbyt duży lub nieprawidłowy, aby go wyświetlić"
+  "eba2418899c271df": "Ten panel jest zbyt duży lub nieprawidłowy, aby go wyświetlić",
+  "fcefa5930e24ef4a": "Wysyłaj wyniki ! do agenta od razu",
+  "7fe8926898773b69": "Gdy polecenie ! się zakończy, wyślij jego wynik do agenta. Wyłączone: trafi z Twoją następną wiadomością.",
+  "93ef43182c447ac6": "Przywróć domyślne wysyłanie wyników ! od razu",
+  "66ffaaf9465fa424": "shell bang polecenie wynik terminal uruchom wyślij agent automatycznie"
 }

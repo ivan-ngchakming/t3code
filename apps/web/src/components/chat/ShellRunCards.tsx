@@ -52,7 +52,7 @@ function PendingResultCard({
           ) : (
             <ChevronRightIcon className="size-3.5" />
           )}
-          <code className="truncate font-mono text-xs">! {result.command}</code>
+          <code className="truncate font-mono text-xs">!{result.command}</code>
         </button>
         <span className="min-w-0 shrink truncate text-xs text-muted-foreground">
           {gt`Goes to the agent with your next message`}
@@ -101,7 +101,7 @@ export function ShellRunCards({
         <div className="rounded-lg border border-primary/40 bg-card/80 text-sm">
           <div className="flex items-center gap-2 px-2 py-1">
             <Spinner className="size-3.5" />
-            <code className="min-w-0 flex-1 truncate font-mono text-xs">! {active.command}</code>
+            <code className="min-w-0 flex-1 truncate font-mono text-xs">!{active.command}</code>
             <Button
               type="button"
               size="xs"
