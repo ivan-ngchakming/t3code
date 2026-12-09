@@ -927,7 +927,7 @@ describe("mod pane tabs", () => {
     expect(useClosedViewStore.getState().entries).toHaveLength(1);
   });
 
-  it("opens and selects the tab a mod asks to focus, and keeps the selection on a restart", () => {
+  it("opens and selects a revealed tab, and keeps the selection on a restart", () => {
     const store = useRightPanelStore.getState();
     store.reconcileModPaneSurfaces(refA, [flow, probe], null);
     store.reconcileModPaneSurfaces(refA, [flow, probe], "probe:probe");

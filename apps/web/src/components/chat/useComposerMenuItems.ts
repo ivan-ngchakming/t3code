@@ -12,6 +12,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import type {
   EnvironmentId,
+  ModUiCommands,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -30,11 +31,9 @@ import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import type { ComposerTrigger } from "../../composer-logic";
 import type { DraftId } from "../../composerDraftStore";
 import { basenameOfPath } from "../../pierre-icons";
-import {
-  getProviderSkillsForSlashMenu,
-  getProviderSlashCommandsForSlashMenu,
-} from "@t3tools/client-runtime/providerSkills";
+import { getProviderSkillsForSlashMenu } from "@t3tools/client-runtime/providerSkills";
 import { searchProviderSkills } from "../../providerSkillSearch";
+import { slashMenuProviderCommands } from "../modUi/modUi.logic";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "~/state/environments";
 import { offersLinkedEnvironmentsAtom } from "~/state/peerLinks";
@@ -80,6 +79,7 @@ export function useComposerMenuItems({
   selectedProvider,
   selectedProviderSkills,
   selectedProviderSlashCommands,
+  modSlashCommands,
   showSkillsInSlashMenu,
   workspaceSkillsScanning,
   questionAttachmentTarget,
@@ -100,6 +100,7 @@ export function useComposerMenuItems({
   readonly selectedProvider: ProviderDriverKind;
   readonly selectedProviderSkills: ServerProvider["skills"];
   readonly selectedProviderSlashCommands: ServerProvider["slashCommands"];
+  readonly modSlashCommands: ModUiCommands;
   readonly showSkillsInSlashMenu: boolean;
   readonly workspaceSkillsScanning: boolean;
   readonly questionAttachmentTarget: DraftId | null;
@@ -307,9 +308,10 @@ export function useComposerMenuItems({
         selectedProviderSkills,
         showSkillsInSlashMenu,
       );
-      const providerSlashCommandItems = getProviderSlashCommandsForSlashMenu(
+      const providerSlashCommandItems = slashMenuProviderCommands(
         selectedProviderSlashCommands,
         selectedProviderSkills,
+        modSlashCommands,
       ).map((command) => ({
         id: `provider-slash-command:${selectedProvider}:${command.name}`,
         type: "provider-slash-command" as const,

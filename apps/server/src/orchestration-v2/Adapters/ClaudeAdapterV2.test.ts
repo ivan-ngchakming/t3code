@@ -982,6 +982,7 @@ describe("ClaudeAdapterV2 Auto-accept edits", () => {
                 reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
                 listPermissionRules: Effect.die("unexpected permission rules read"),
                 uiRequest: () => Effect.die("unexpected mod UI request"),
+                modCommands: Effect.succeed([]),
                 stopTask: () => Effect.void,
                 interrupt: Effect.void,
                 close: Effect.void,
@@ -1114,6 +1115,7 @@ describe("ClaudeAdapterV2 append-system-prompt-file launch argument", () => {
               reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
               listPermissionRules: Effect.die("unexpected permission rules read"),
               uiRequest: () => Effect.die("unexpected mod UI request"),
+              modCommands: Effect.succeed([]),
               stopTask: () => Effect.void,
               interrupt: Effect.void,
               close: Effect.void,
@@ -1357,6 +1359,7 @@ describe("ClaudeAdapterV2 provider installation gate", () => {
                 reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
                 listPermissionRules: Effect.die("unexpected permission rules read"),
                 uiRequest: () => Effect.die("unexpected mod UI request"),
+                modCommands: Effect.succeed([]),
                 stopTask: () => Effect.void,
                 interrupt: Effect.void,
                 close: Effect.void,
@@ -1476,6 +1479,7 @@ describe("ClaudeAdapterV2 user tools", () => {
                   reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
                   listPermissionRules: Effect.die("unexpected permission rules read"),
                   uiRequest: () => Effect.die("unexpected mod UI request"),
+                  modCommands: Effect.succeed([]),
                   stopTask: () => Effect.void,
                   interrupt: Effect.void,
                   close: Effect.void,
@@ -1642,6 +1646,7 @@ const captureSdkExecutablePaths = Effect.fn("captureSdkExecutablePaths")(functio
             reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
             listPermissionRules: Effect.die("unexpected permission rules read"),
             uiRequest: () => Effect.die("unexpected mod UI request"),
+            modCommands: Effect.succeed([]),
             stopTask: () => Effect.void,
             interrupt: Effect.void,
             close: Effect.void,
@@ -1851,6 +1856,7 @@ describe("ClaudeAdapterV2 resume compaction", () => {
                 reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
                 listPermissionRules: Effect.die("unexpected permission rules read"),
                 uiRequest: () => Effect.die("unexpected mod UI request"),
+                modCommands: Effect.succeed([]),
                 stopTask: () => Effect.void,
                 interrupt: Effect.void,
                 close: Effect.void,
@@ -2219,6 +2225,7 @@ describe("ClaudeAdapterV2 attachments", () => {
                   reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
                   listPermissionRules: Effect.die("unexpected permission rules read"),
                   uiRequest: () => Effect.die("unexpected mod UI request"),
+                  modCommands: Effect.succeed([]),
                   stopTask: () => Effect.void,
                   interrupt: Effect.void,
                   close: Queue.shutdown(messages),
@@ -2773,6 +2780,7 @@ describe("ClaudeAdapterV2 native fork", () => {
                 reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
                 listPermissionRules: Effect.die("unexpected permission rules read"),
                 uiRequest: () => Effect.die("unexpected mod UI request"),
+                modCommands: Effect.succeed([]),
                 stopTask: () => Effect.void,
                 interrupt: Effect.void,
                 close: Effect.void,
@@ -3101,6 +3109,7 @@ describe("ClaudeAdapterV2 native session identity", () => {
                   reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
                   listPermissionRules: Effect.die("unexpected permission rules read"),
                   uiRequest: () => Effect.die("unexpected mod UI request"),
+                  modCommands: Effect.succeed([]),
                   stopTask: () => Effect.void,
                   interrupt: Effect.void,
                   close: Effect.void,
@@ -3459,6 +3468,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     readonly promptSuggestions?: boolean;
     readonly routeModelCatalog?: ClaudeAdapterV2.ClaudeAdapterV2Options["routeModelCatalog"];
     readonly uiRequest?: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["uiRequest"];
+    readonly modCommands?: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["modCommands"];
     readonly modUi?: ModUiState.ModUiHub["Service"];
   }) =>
     Effect.gen(function* () {
@@ -3592,6 +3602,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
                   listPermissionRules: Effect.die("unexpected permission rules read"),
                   uiRequest: options?.uiRequest ?? (() => Effect.die("unexpected mod UI request")),
+                  modCommands: options?.modCommands ?? Effect.succeed([]),
                   stopTask: options?.stopTask ?? (() => Effect.void),
                   interrupt: Effect.void,
                   close: Queue.shutdown(processMessages),
@@ -3639,6 +3650,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
                 listPermissionRules: options?.mcp?.listPermissionRules ?? Effect.succeed([]),
                 uiRequest: options?.uiRequest ?? (() => Effect.die("unexpected mod UI request")),
+                modCommands: options?.modCommands ?? Effect.succeed([]),
                 stopTask: options?.stopTask ?? (() => Effect.void),
                 interrupt: options?.interrupt ?? Effect.void,
                 close: options?.close?.(sdkMessages) ?? Effect.void,
@@ -13396,6 +13408,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
               listPermissionRules: Effect.die("unexpected permission rules read"),
               uiRequest: () => Effect.die("unexpected mod UI request"),
+              modCommands: Effect.succeed([]),
               stopTask: () => Effect.void,
               interrupt: Effect.void,
               close: Queue.shutdown(sdkMessages),
@@ -13624,6 +13637,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
               listPermissionRules: Effect.die("unexpected permission rules read"),
               uiRequest: () => Effect.die("unexpected mod UI request"),
+              modCommands: Effect.succeed([]),
               stopTask: () => Effect.void,
               interrupt: Effect.void,
               close: options?.holdStreamOnClose === true ? Effect.void : Queue.shutdown(queue),
@@ -14554,6 +14568,18 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         yield* harness.offerAndWait(initFrame("mod-attach-init-2", ["ui_surface_v1"]));
         yield* hub.attachSettled(harness.threadId);
         assert.deepEqual(requests, [{ subtype: "ui_attach", surface: "desktop", client_id: "t3" }]);
+      }).pipe(Effect.provide(modLayer)),
+    );
+
+    it.effect("reports the mod commands of the query's session", () =>
+      Effect.gen(function* () {
+        const waves = { name: "waves", description: "Show the Waves pane" };
+        const { harness, snapshot } = yield* makeModHarness(answerModRequest, {
+          modCommands: Effect.succeed([waves]),
+        });
+        yield* startTurn(harness, "attempt-mod-commands");
+        yield* harness.offerAndWait(initFrame("mod-commands-init", ["ui_surface_v1"]));
+        assert.deepEqual((yield* snapshot).commands, [waves]);
       }).pipe(Effect.provide(modLayer)),
     );
 
@@ -16092,6 +16118,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
                 listPermissionRules: Effect.die("unexpected permission rules read"),
                 uiRequest: () => Effect.die("unexpected mod UI request"),
+                modCommands: Effect.succeed([]),
                 interrupt: Effect.void,
                 close:
                   closeSignal === undefined
@@ -18285,6 +18312,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
                 listPermissionRules: Effect.die("unexpected permission rules read"),
                 uiRequest: () => Effect.die("unexpected mod UI request"),
+                modCommands: Effect.succeed([]),
                 stopTask: () => Effect.void,
                 interrupt: Effect.void,
                 close: Queue.shutdown(sdkMessages),

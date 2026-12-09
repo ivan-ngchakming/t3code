@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 
 import {
   buildClaudeCapabilitiesProbeQueryOptions,
+  parseClaudeModCommands,
   probeClaudeWorkspaceSnapshot,
 } from "./ClaudeProvider.ts";
 
@@ -32,6 +33,22 @@ it("drops strict MCP mode, and only that, next to an administrator's managed-mcp
   assert.equal(options.strictMcpConfig, undefined);
   assert.deepEqual(options.mcpServers, {});
   assert.equal(options.env?.ENABLE_CLAUDEAI_MCP_SERVERS, "false");
+});
+
+it("takes only the commands mods registered from a session's initialize answer", () => {
+  // Shape captured from Claude Code 2.1.340 with matt-flow and waves loaded.
+  const commands = [
+    { name: "compact", description: "Clear history but keep a summary", argumentHint: "" },
+    {
+      name: "waves",
+      description: "Show the Waves pane",
+      argumentHint: "",
+      plugin: "waves",
+    },
+  ];
+  assert.deepEqual(parseClaudeModCommands(commands), [
+    { name: "waves", description: "Show the Waves pane" },
+  ]);
 });
 
 it.effect("keeps the machine's slash commands while a workspace probe fails", () =>

@@ -41,6 +41,7 @@ import {
   type ClaudeModelLedger,
 } from "../../provider/ClaudeTurnTokenUsage.ts";
 import { toMcpElicitationResponse } from "../../provider/CodexMcpElicitation.ts";
+import { parseClaudeModCommands } from "../../provider/ClaudeProvider.ts";
 import {
   type CanUseTool,
   type ElicitationRequest,
@@ -145,6 +146,7 @@ import {
   type RunId,
   type ResolvedMcpServer,
   type ThreadId,
+  type ModUiCommands,
   resolveIdleCompaction,
   isDelegatedAppThread,
 } from "@t3tools/contracts";
@@ -399,6 +401,7 @@ const CLAUDE_SCRIPT_EXTENSIONS = [".js", ".mjs", ".tsx", ".ts", ".jsx"];
 // The SDK has no control-request deadline; the CLI waits up to 30 s per MCP server.
 const CLAUDE_MCP_REGISTRATION_TIMEOUT = "90 seconds";
 const CLAUDE_BOOT_TIMEOUT = "5 minutes";
+const CLAUDE_MOD_COMMANDS_TIMEOUT = "5 seconds";
 // Claude can consume a subagent result before the launching turn ends, leaving
 // its notification with no native wake turn to answer the continuation.
 const CLAUDE_WAKE_TURN_START_DEADLINE = "2 minutes";
@@ -914,6 +917,8 @@ export interface ClaudeAgentSdkQuerySession {
   readonly uiRequest: (
     request: Parameters<ModUiState.ModUiQuery["request"]>[0],
   ) => Effect.Effect<unknown, ClaudeAgentSdkQueryRunnerError>;
+  /** The slash commands mods registered, from the `initialize` answer. */
+  readonly modCommands: Effect.Effect<ModUiCommands, ClaudeAgentSdkQueryRunnerError>;
   readonly interrupt: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   readonly close: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
 }
@@ -2355,6 +2360,10 @@ export const layerQueryRunner: Layer.Layer<
             try: (signal) => sendClaudeControlRequest(queryRuntime, request, signal),
             catch: (cause) => queryRunnerError(cause, "uiRequest"),
           }),
+        modCommands: Effect.tryPromise({
+          try: () => queryRuntime.initializationResult(),
+          catch: (cause) => queryRunnerError(cause, "modCommands"),
+        }).pipe(Effect.map((init) => parseClaudeModCommands(init.commands))),
         interrupt: Effect.tryPromise({
           try: () => queryRuntime.interrupt(),
           catch: (cause) => queryRunnerError(cause, "interrupt"),
@@ -15219,6 +15228,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     if (context.capabilities.has("ui_surface_v1")) {
                       yield* modUi.attach(turnInput.threadId, context.modUiQuery);
                     }
+                    // The SDK holds the initialize answer before the CLI sends init.
+                    yield* querySession.modCommands.pipe(
+                      Effect.timeout(CLAUDE_MOD_COMMANDS_TIMEOUT),
+                      Effect.flatMap((commands) =>
+                        modUi.commands(turnInput.threadId, context.modUiQuery, commands),
+                      ),
+                      Effect.catchCause((cause) =>
+                        Effect.logDebug("orchestration-v2.claude-mod-commands-unread", { cause }),
+                      ),
+                    );
                     context.claudeCodeVersion = message.claude_code_version;
                     if (
                       shouldResume &&

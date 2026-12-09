@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { ThreadId } from "./baseSchemas.ts";
+import { ServerProviderSlashCommand } from "./server.ts";
 
 /**
  * Claude Code mod UI (panes and status lines) drawn by T3. The CLI side of this is
@@ -66,8 +67,25 @@ export type ModUiPane = typeof ModUiPane.Type;
 export const ModUiStatuses = Schema.Record(Schema.String, Schema.String);
 export type ModUiStatuses = typeof ModUiStatuses.Type;
 
+/**
+ * Slash commands mods register in a session; the machine's command probe runs without hooks,
+ * so it never lists them.
+ */
+export const ModUiCommands = Schema.Array(ServerProviderSlashCommand);
+export type ModUiCommands = typeof ModUiCommands.Type;
+
+/**
+ * The pane a mod last opened, or showed within one process; clients select its tab when `seq`
+ * changes. A new process's roster after a pause reveals only panes it adds.
+ */
+export const ModUiReveal = Schema.Struct({ key: ModUiPaneKey, seq: Schema.Number });
+export type ModUiReveal = typeof ModUiReveal.Type;
+
+// `reveal` and `commands` are optional so a client and server one fork build apart still decode.
 const RosterFields = {
   panes: Schema.Array(ModUiPane),
+  reveal: Schema.optionalKey(Schema.NullOr(ModUiReveal)),
+  commands: Schema.optionalKey(ModUiCommands),
   /** A pane the mod asked to focus; clients select its tab. */
   focusRequested: Schema.NullOr(ModUiPaneKey),
   /** The CLI ended: the last view is kept read-only until the next turn. */

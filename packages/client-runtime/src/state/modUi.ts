@@ -1,8 +1,10 @@
 import {
   MOD_UI_WS_METHODS,
+  type ModUiCommands,
   type ModUiPane,
   type ModUiPaneKey,
   type ModUiPaneTree,
+  type ModUiReveal,
   type ModUiStatuses,
   type ModUiUpdate,
 } from "@t3tools/contracts";
@@ -19,7 +21,9 @@ import {
 export interface ModUiView {
   readonly viewerId: string;
   readonly statuses: ModUiStatuses;
+  readonly commands: ModUiCommands;
   readonly panes: ReadonlyArray<ModUiPane>;
+  readonly reveal: ModUiReveal | null;
   readonly focusRequested: ModUiPaneKey | null;
   readonly paused: boolean;
   readonly trees: Readonly<Record<ModUiPaneKey, ModUiPaneTree>>;
@@ -29,7 +33,7 @@ function applyModUiUpdate(view: ModUiView | null, update: ModUiUpdate): ModUiVie
   switch (update.type) {
     case "snapshot": {
       const { type: _type, ...snapshot } = update;
-      return snapshot;
+      return { ...snapshot, reveal: snapshot.reveal ?? null, commands: snapshot.commands ?? [] };
     }
     case "statuses":
       return view && { ...view, statuses: update.statuses };
@@ -39,6 +43,8 @@ function applyModUiUpdate(view: ModUiView | null, update: ModUiUpdate): ModUiVie
       return {
         ...view,
         panes: update.panes,
+        reveal: update.reveal ?? null,
+        commands: update.commands ?? view.commands,
         focusRequested: update.focusRequested,
         paused: update.paused,
         trees: Object.fromEntries(Object.entries(view.trees).filter(([key]) => listed.has(key))),
