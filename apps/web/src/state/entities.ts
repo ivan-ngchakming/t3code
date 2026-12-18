@@ -459,8 +459,13 @@ export function selectThreadRelationshipShells(
   const current = threads.find((thread) => thread.id === threadId);
   const currentParentId = current === undefined ? null : shellParentThreadId(current);
   if (currentParentId !== null) named.add(currentParentId);
+  const starterId = (projection?.thread ?? current)?.lineage.launchedBy;
+  if (starterId !== undefined) named.add(starterId);
   return threads.filter(
-    (thread) => named.has(thread.id) || shellParentThreadId(thread) === threadId,
+    (thread) =>
+      named.has(thread.id) ||
+      shellParentThreadId(thread) === threadId ||
+      thread.lineage.launchedBy === threadId,
   );
 }
 

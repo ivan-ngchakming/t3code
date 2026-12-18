@@ -519,6 +519,53 @@ it.effect("leaves delegated tasks and workflow agent steps out of the top-level 
   }).pipe(Effect.provide(harness.layer));
 });
 
+it.effect("a launched thread names its starter and outlives it as a top-level thread", () => {
+  const harness = makeHarness();
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const starter = yield* launches.launch(
+      launchInput({ command: "command:starter", thread: "thread:starter" }),
+    );
+    const launched = yield* launches.launch({
+      ...launchInput({ command: "command:launched", thread: "thread:launched" }),
+      createdBy: "agent",
+      creationSource: "mcp",
+      launchedBy: starter.threadId,
+    });
+    assert.deepEqual((yield* threads.getThreadProjection(launched.threadId)).thread.lineage, {
+      parentThreadId: null,
+      relationshipToParent: null,
+      rootThreadId: launched.threadId,
+      launchedBy: starter.threadId,
+    });
+    assert.equal(
+      (yield* threads.getThreadShell(launched.threadId))?.lineage.launchedBy,
+      starter.threadId,
+    );
+    const listed = yield* threads.listProjectThreads({ projectId, includeSubagents: false });
+    assert.includeMembers(
+      listed.map((thread) => thread.id),
+      [starter.threadId, launched.threadId],
+    );
+
+    yield* threads.dispatch({
+      type: "thread.archive",
+      commandId: CommandId.make("command:archive-starter"),
+      threadId: starter.threadId,
+    });
+    assert.isNull((yield* threads.getThreadShell(launched.threadId))?.archivedAt);
+    yield* threads.dispatch({
+      type: "thread.delete",
+      commandId: CommandId.make("command:delete-starter"),
+      threadId: starter.threadId,
+    });
+    const survivor = yield* threads.getThreadShell(launched.threadId);
+    assert.isNull(survivor?.deletedAt);
+    assert.equal(survivor?.lineage.launchedBy, starter.threadId);
+  }).pipe(Effect.provide(harness.layer));
+});
+
 it.effect("runs a thread-bound automation on the provider the thread uses now", () => {
   const harness = makeHarness({ adapters: [adapter, claudeAdapter] });
   const layerScheduledTasks = ScheduledTasks.layer.pipe(

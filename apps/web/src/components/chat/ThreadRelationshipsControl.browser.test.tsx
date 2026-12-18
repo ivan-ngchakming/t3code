@@ -7,6 +7,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -236,4 +237,151 @@ it("opens an idle child beside the thread, and in its place with the modifier", 
     expect(screen.router?.state.location.pathname).toBe("/local/omitted-child"),
   );
   expect(panel().surfaces).toHaveLength(1);
+});
+
+const sessionShell = (id: string, input: Record<string, unknown> = {}) => ({
+  id: ThreadId.make(id),
+  title: `Session ${id}`,
+  projectId: "project",
+  forkedFrom: null,
+  archivedAt: null,
+  lineage: { rootThreadId: id, parentThreadId: null, relationshipToParent: null },
+  ...input,
+});
+
+it("lists the sessions a thread started, newest first, archived ones under Previous sessions", async () => {
+  setup();
+  const starter = sessionShell("starter", { title: "Orchestrator" });
+  const launchedBy = (id: string, createdAt: string, input: Record<string, unknown> = {}) =>
+    sessionShell(id, {
+      createdAt: DateTime.makeUnsafe(createdAt),
+      lineage: {
+        rootThreadId: id,
+        parentThreadId: null,
+        relationshipToParent: null,
+        launchedBy: starter.id,
+      },
+      ...input,
+    });
+  state.projection = {
+    thread: starter,
+    runs: [],
+    subagents: [],
+    contextTransfers: [],
+    providerThreads: [],
+    providerSessions: [],
+  };
+  state.relatedShells = [
+    launchedBy("working", "2026-12-18T10:00:00.000Z"),
+    launchedBy("idle", "2026-12-18T11:00:00.000Z"),
+    sessionShell("side", {
+      lineage: {
+        rootThreadId: "working",
+        parentThreadId: "working",
+        relationshipToParent: "fork",
+        sideChat: true,
+      },
+    }),
+  ];
+  state.archivedThreads = [
+    launchedBy("archived", "2026-12-18T09:00:00.000Z", {
+      archivedAt: DateTime.makeUnsafe("2026-12-18T12:00:00.000Z"),
+    }),
+  ];
+  // Archived threads stay known to the title lookup; only deleted ones drop out.
+  state.threadTitles = { archived: "Session archived" };
+  state.remoteShells.set("environment/working", {
+    title: "Session working",
+    runtime: { status: "running" },
+  } as never);
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={starter.id}
+      showLineage
+      showSideChats
+    />,
+    { router: "/environment/starter" },
+  );
+
+  const sessions = screen.container.querySelector("[data-thread-sessions-panel]");
+  await expect.element(page.getByText("Sessions", { exact: true })).toBeVisible();
+  const rows = () =>
+    [...(sessions?.querySelectorAll("li") ?? [])].map((row) => row.textContent ?? "");
+  expect(rows()).toEqual([
+    expect.stringContaining("Session idle"),
+    expect.stringContaining("Session working"),
+  ]);
+  expect(rows()[1]).toContain("Working");
+  expect(screen.container.textContent).not.toContain("Session side");
+  expect(screen.container.textContent).not.toContain("Session archived");
+
+  await screen.getByRole("button", { name: /Previous sessions/ }).click();
+  await expect.element(screen.getByRole("button", { name: /Session archived/ })).toBeVisible();
+
+  await screen.getByRole("button", { name: /Session idle/ }).click();
+  await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/environment/idle"));
+});
+
+it("links a launched thread to the thread that started it while that thread exists", async () => {
+  setup();
+  const starter = sessionShell("starter", { title: "Orchestrator" });
+  const launched = sessionShell("launched", {
+    lineage: {
+      rootThreadId: "launched",
+      parentThreadId: null,
+      relationshipToParent: null,
+      launchedBy: starter.id,
+    },
+  });
+  state.projection = {
+    thread: launched,
+    runs: [],
+    subagents: [],
+    contextTransfers: [],
+    providerThreads: [],
+    providerSessions: [],
+  };
+  state.threadTitles = {};
+
+  const renderPanel = () =>
+    render(
+      <ThreadRelationshipsPanel
+        environmentId={environmentId}
+        threadId={launched.id}
+        showLineage
+        showSideChats
+      />,
+      { router: "/environment/launched" },
+    );
+
+  state.relatedShells = [starter];
+  {
+    await using screen = await renderPanel();
+    await expect.element(page.getByText("Started by", { exact: true })).toBeVisible();
+    await screen.getByRole("button", { name: /Orchestrator/ }).click();
+    await vi.waitFor(() =>
+      expect(screen.router?.state.location.pathname).toBe("/environment/starter"),
+    );
+  }
+
+  // Archived: its snapshot still opens it.
+  state.relatedShells = [];
+  state.archivedThreads = [
+    { ...starter, archivedAt: DateTime.makeUnsafe("2026-12-18T12:00:00.000Z") },
+  ];
+  state.threadTitles = { starter: "Orchestrator" };
+  {
+    await using screen = await renderPanel();
+    await expect.element(screen.getByRole("button", { name: /Orchestrator/ })).toBeVisible();
+  }
+
+  // Deleted: the title lookup no longer knows it.
+  state.archivedThreads = [];
+  state.threadTitles = {};
+  {
+    await using screen = await renderPanel();
+    await expect.element(page.getByText("Started by", { exact: true })).not.toBeInTheDocument();
+    expect(screen.container.textContent).not.toContain("Orchestrator");
+  }
 });

@@ -441,6 +441,48 @@ it.effect("a worker launched by a thread starts with that thread's tool override
   }),
 );
 
+it.effect("a thread's launch names it as the starter; an outside caller's names none", () =>
+  Effect.gen(function* () {
+    const launchFrom = (callerThread: OrchestrationV2ThreadShell | undefined) =>
+      Effect.gen(function* () {
+        const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+        const { projectId, modelSelection, dependencies } = clientLaunchHarness({
+          runtimeModeCeiling: "full-access",
+          launched,
+          ...(callerThread === undefined ? {} : { callerThread }),
+        });
+        const toolkit = yield* ProjectToolkit.pipe(
+          Effect.provide(
+            McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+              Layer.provide(dependencies),
+            ),
+          ),
+        );
+        yield* toolkit
+          .handle("t3_thread_launch", { projectId, title: "Sibling", modelSelection })
+          .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+        return launched;
+      });
+    const starter = {
+      id: ThreadId.make("thread:orchestrator"),
+      projectId: ProjectId.make("project:client-target"),
+      modelSelection: { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+      activeRunId: "run:orchestrator",
+      archivedAt: null,
+      deletedAt: null,
+    } as unknown as OrchestrationV2ThreadShell;
+
+    const fromThread = yield* launchFrom(starter);
+    expect(fromThread.map((launch) => launch.launchedBy)).toEqual([starter.id]);
+    const fromClient = yield* launchFrom(undefined);
+    expect(fromClient).toHaveLength(1);
+    expect(fromClient[0]).not.toHaveProperty("launchedBy");
+  }),
+);
+
 it.effect("a launch with a model its provider does not advertise creates no thread", () =>
   Effect.gen(function* () {
     const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];

@@ -7,7 +7,8 @@ import * as DateTime from "effect/DateTime";
 
 import type { ThreadStructure } from "./models.ts";
 
-export type ThreadRelationshipKind = "parent" | "fork" | "subagent" | "transfer";
+/** `launched`: the source thread's agent started the target, which stays a thread of its own. */
+export type ThreadRelationshipKind = "parent" | "fork" | "subagent" | "transfer" | "launched";
 
 export interface ThreadRelationshipNode {
   readonly threadId: ThreadId;
@@ -118,6 +119,14 @@ export function deriveThreadRelationshipGraph(input: {
       ? [...threads, { ...selectedThread, activityRunStatus: null, status: null }]
       : threads;
   for (const thread of lineageThreads) {
+    if (thread.lineage.launchedBy !== undefined) {
+      addEdge({
+        sourceThreadId: thread.lineage.launchedBy,
+        targetThreadId: thread.id,
+        kind: "launched",
+        status: thread.activityRunStatus ?? thread.status,
+      });
+    }
     const parentThreadId =
       thread.forkedFrom?.type === "run"
         ? thread.forkedFrom.threadId

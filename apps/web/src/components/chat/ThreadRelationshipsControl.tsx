@@ -57,6 +57,7 @@ import {
   PlusIcon,
   SquareIcon,
   UnplugIcon,
+  type LucideIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useRef, useState, type ComponentProps, type ReactNode } from "react";
@@ -66,6 +67,8 @@ import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { useLinkedThreadOpener } from "../../state/linkedThreadView";
+import { useUiStateStore } from "../../uiStateStore";
+import { resolveThreadLastVisitedAt, resolveThreadStatusPill } from "../Sidebar.logic";
 import {
   useProjects,
   useQuietThreadProjection,
@@ -81,6 +84,7 @@ import {
   applyProviderInstanceSettings,
   deriveProviderInstanceEntries,
   hasInstanceBadge,
+  type ProviderInstanceEntry,
 } from "../../providerInstances";
 import { threadEnvironment } from "../../state/threads";
 import { orchestrationEnvironment, threadTitlesRead } from "../../state/orchestration";
@@ -536,6 +540,77 @@ function DelegatedFromRow(props: {
   );
 }
 
+/** A thread an agent started, or the thread whose agent started this one. It opens in place. */
+function SessionRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly title: string;
+  readonly hint: string;
+  readonly icon: LucideIcon;
+  readonly provider: ServerProvider | undefined;
+  readonly providerEntries: ReadonlyArray<ProviderInstanceEntry>;
+  readonly status: string | null;
+  readonly onOpen: () => void;
+}) {
+  const m = useMessages();
+  const threadRef = scopeThreadRef(props.environmentId, props.threadId);
+  const shell = useQuietThreadShell(threadRef);
+  const localLastVisitedAt = useUiStateStore(
+    (state) => state.threadLastVisitedAtById[scopedThreadKey(threadRef)],
+  );
+  // The sidebar row's status; an archived thread has no live shell and shows none there either.
+  const pill =
+    shell === null
+      ? null
+      : resolveThreadStatusPill({
+          thread: {
+            ...shell,
+            lastVisitedAt: resolveThreadLastVisitedAt(shell.lastVisitedAt, localLastVisitedAt),
+          },
+        });
+  return (
+    <li className="group relative flex h-8 items-center rounded-lg">
+      <Tooltip>
+        <TooltipTrigger
+          delay={200}
+          render={
+            <ThreadDetailsControl size="sm" variant="ghost" part="row" onClick={props.onOpen} />
+          }
+        >
+          <ThreadRelationshipIcon
+            driver={props.provider?.driver}
+            provider={props.provider}
+            providerEntries={props.providerEntries}
+            fallbackIcon={props.icon}
+            status={props.status}
+          />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-left text-sm font-medium leading-4 text-foreground/85">
+              {props.title}
+            </span>
+          </span>
+          {pill ? (
+            <span className={`inline-flex shrink-0 items-center gap-1 text-2xs ${pill.colorClass}`}>
+              <span
+                aria-hidden
+                className={`h-1.5 w-1.5 rounded-full ${pill.dotClass} ${
+                  pill.pulse ? "motion-safe:animate-status-pulse" : ""
+                }`}
+              />
+              {m(pill.label)}
+            </span>
+          ) : (
+            <ArrowRightIcon className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+          )}
+        </TooltipTrigger>
+        <TooltipPopup side="left">
+          <LineageTooltipContent title={props.title} hint={props.hint} />
+        </TooltipPopup>
+      </Tooltip>
+    </li>
+  );
+}
+
 export function ThreadRelationshipsPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -695,8 +770,17 @@ export function ThreadRelationshipsPanel(props: {
     active = [],
     previous = [],
     sideChats = [],
+    startedBy = [],
+    sessions = [],
+    previousSessions = [],
   } = groupBy(visibleRelationships, ({ threadId, edge }) => {
     const isParent = isParentThreadRelationship(edge, props.threadId);
+    if (edge.kind === "launched") {
+      if (isParent) return "startedBy";
+      return graph.nodes.get(threadId)?.thread?.archivedAt == null
+        ? "sessions"
+        : "previousSessions";
+    }
     if (!isParent && graph.nodes.get(threadId)?.thread?.lineage.sideChat === true)
       return "sideChats";
     if (edge.kind !== "subagent" || isParent) return "related";
@@ -775,8 +859,10 @@ export function ThreadRelationshipsPanel(props: {
       (canDetach && sideChats.length > 0));
   const sideChatsVisible = props.showSideChats && sideChats.length > 0;
   const runningSideChats = sideChats.filter(({ edge }) => edge.status === "running").length;
+  const startedByVisible = props.showLineage && startedBy.length > 0;
+  const sessionsVisible = props.showLineage && sessions.length + previousSessions.length > 0;
 
-  if (!lineageVisible && !sideChatsVisible) {
+  if (!lineageVisible && !sideChatsVisible && !startedByVisible && !sessionsVisible) {
     return null;
   }
 
@@ -888,6 +974,31 @@ export function ThreadRelationshipsPanel(props: {
       : isHiddenRelation(mergeTargetThreadId)
         ? null
         : (graph.nodes.get(mergeTargetThreadId)?.thread?.title ?? null);
+
+  const renderSessionRow = ({ threadId, edge }: ThreadRelationshipWalkRow) => {
+    const thread = graph.nodes.get(threadId)?.thread;
+    const isStarter = isParentThreadRelationship(edge, props.threadId);
+    return (
+      <SessionRow
+        key={threadId}
+        environmentId={props.environmentId}
+        threadId={threadId}
+        title={
+          (Object.hasOwn(resolvedThreadTitles, threadId)
+            ? resolvedThreadTitles[threadId]
+            : undefined) ??
+          thread?.title ??
+          threadId
+        }
+        hint={isStarter ? gt`Open the thread that started this one` : gt`Open session`}
+        icon={isStarter ? CornerLeftUpIcon : MessagesSquareIcon}
+        provider={providers?.find((entry) => entry.instanceId === thread?.providerInstanceId)}
+        providerEntries={providerEntries}
+        status={threadRelationshipRowStatus(graph, { threadId, edge })}
+        onOpen={() => openThread(threadId)}
+      />
+    );
+  };
 
   const renderRelationshipRow = ({ threadId, edge }: ThreadRelationshipWalkRow) => {
     const node = graph.nodes.get(threadId);
@@ -1233,6 +1344,41 @@ export function ThreadRelationshipsPanel(props: {
               }
             </ThreadLineageGroup>
           ))}
+        </ThreadDetailsSection>
+      ) : null}
+      {startedByVisible ? (
+        <ThreadDetailsSection
+          headingId="thread-details-started-by-heading"
+          title={gt`Started by`}
+          data-thread-started-by-panel
+        >
+          <ThreadLineageRowList hiddenCount={0} onShowMore={() => {}}>
+            {startedBy.map(renderSessionRow)}
+          </ThreadLineageRowList>
+        </ThreadDetailsSection>
+      ) : null}
+      {sessionsVisible ? (
+        <ThreadDetailsSection
+          headingId="thread-details-sessions-heading"
+          title={gt({ context: "thread details section: threads this thread started" })`Sessions`}
+          data-thread-sessions-panel
+        >
+          <ThreadLineageGroup
+            key={`${threadScopeKey}:sessions`}
+            label={null}
+            rows={sessions}
+            expanded
+          >
+            {(visibleRows) => visibleRows.map(renderSessionRow)}
+          </ThreadLineageGroup>
+          <ThreadLineageGroup
+            key={`${threadScopeKey}:previous-sessions`}
+            label={gt`Previous sessions`}
+            rows={previousSessions}
+            expanded={false}
+          >
+            {(visibleRows) => visibleRows.map(renderSessionRow)}
+          </ThreadLineageGroup>
         </ThreadDetailsSection>
       ) : null}
       {sideChatsVisible ? (

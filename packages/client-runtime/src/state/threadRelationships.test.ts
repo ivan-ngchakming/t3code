@@ -75,6 +75,55 @@ describe("thread relationships", () => {
     },
   );
 
+  it("links a launched thread to its starter, and only that thread", () => {
+    const starter = ThreadId.make("starter");
+    const launched = ThreadId.make("launched");
+    const sideChat = ThreadId.make("side-chat");
+    const graph = deriveThreadRelationshipGraph({
+      threads: [
+        { id: starter, status: "idle", lineage: { parentThreadId: null } },
+        {
+          id: launched,
+          activityRunStatus: "running",
+          lineage: {
+            rootThreadId: launched,
+            parentThreadId: null,
+            relationshipToParent: null,
+            launchedBy: starter,
+          },
+        },
+        {
+          id: sideChat,
+          status: "idle",
+          lineage: {
+            rootThreadId: launched,
+            parentThreadId: launched,
+            relationshipToParent: "fork",
+            sideChat: true,
+          },
+        },
+      ] as never,
+      projection: null,
+    });
+    expect(immediateThreadRelationships(graph, starter)).toEqual([
+      expect.objectContaining({
+        threadId: launched,
+        edge: {
+          sourceThreadId: starter,
+          targetThreadId: launched,
+          kind: "launched",
+          status: "running",
+        },
+      }),
+    ]);
+    expect(
+      immediateThreadRelationships(graph, launched).map((row) => [row.threadId, row.edge.kind]),
+    ).toEqual([
+      [starter, "launched"],
+      [sideChat, "fork"],
+    ]);
+  });
+
   it("combines subagent and transfer edges with archived shell state", () => {
     const parent = ThreadId.make("thread-parent");
     const child = ThreadId.make("thread-child");

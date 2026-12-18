@@ -2733,6 +2733,19 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.equal(child.providerInstanceId, selection.instanceId);
           assert.equal(child.model, selection.model);
           assert.deepEqual(yield* service.createThreads(scope, request), first);
+          const pair = yield* service.createThreads(scope, {
+            threads: [request.threads[0]!, request.threads[0]!],
+            clientRequestId: "create-pair",
+          });
+          for (const created of [child, ...pair.threads]) {
+            const { lineage } = (yield* orchestrator.getThreadProjection(created.threadId)).thread;
+            assert.deepEqual(lineage, {
+              parentThreadId: null,
+              relationshipToParent: null,
+              rootThreadId: created.threadId,
+              launchedBy: parentThreadId,
+            });
+          }
 
           // The creation receipt exists, but this prompt has not been accepted yet.
           const withPrompt = {

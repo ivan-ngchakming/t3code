@@ -53,4 +53,23 @@ describe("selectThreadRelationshipShells", () => {
       "transfer-source",
     ]);
   });
+
+  it("keeps the thread that launched this one and the threads this one launched", () => {
+    const launched = (id: string, launchedBy: string) =>
+      ({
+        id,
+        forkedFrom: null,
+        lineage: { parentThreadId: null, relationshipToParent: null, launchedBy },
+      }) as unknown as OrchestrationV2ThreadShell;
+    const threads = [
+      launched("current", "starter"),
+      shell("starter"),
+      launched("sibling", "starter"),
+      launched("session", "current"),
+    ];
+
+    expect(
+      selectThreadRelationshipShells(threadId, null, threads).map((thread) => thread.id),
+    ).toEqual(["current", "starter", "session"]);
+  });
 });

@@ -85,6 +85,8 @@ it("stamps authoritative provenance on commands that create threads or messages"
       workflow: "fix",
       step: "write",
     },
+    // Nor the thread whose agent started it.
+    launchedBy: ThreadId.make("thread:starter"),
   };
 
   const stamped = ThreadManagementService.withCreationProvenance(command, {
@@ -99,6 +101,7 @@ it("stamps authoritative provenance on commands that create threads or messages"
   expect(stamped).not.toHaveProperty("delegatedFrom");
   expect(stamped).not.toHaveProperty("initialMessage");
   expect(stamped).not.toHaveProperty("workflowRun");
+  expect(stamped).not.toHaveProperty("launchedBy");
 });
 
 const layerReceiptsTest = CommandReceiptStore.layer.pipe(
