@@ -149,6 +149,28 @@ it.effect("reads maintainer edits and changes them through the update command", 
   }),
 );
 
+it.effect("reads the host's live review decision into the detail", () =>
+  Effect.gen(function* () {
+    let reviewDecision: "review-required" | "approved" = "review-required";
+    const provider = fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+      getChangeRequest: () =>
+        Effect.sync(() => ({ ...hostedChangeRequest("Body"), reviewDecision })),
+    });
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/w", repository: "acme/web" })],
+      providers: [provider],
+    });
+    const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    assert.strictEqual((yield* service.detail(ref)).reviewDecision, "review-required");
+    reviewDecision = "approved";
+    yield* service.invalidate({ reference: ref });
+    assert.strictEqual(
+      (yield* service.detail({ ...ref, allowStale: false })).reviewDecision,
+      "approved",
+    );
+  }),
+);
+
 function unusable(provider: SourceControlProviderKind, reason: "missing-tool" | "unauthenticated") {
   return new PullRequestProviderError({
     provider,

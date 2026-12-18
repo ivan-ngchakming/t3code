@@ -42,14 +42,46 @@ const isFailedCheck = (check: PullRequestCheck) =>
 const workflowRunOf = (url: string | null) => url?.match(/^.*\/actions\/runs\/\d+/)?.[0] ?? null;
 const approvalKey = (check: PullRequestCheck) => workflowRunOf(check.url) ?? check.name;
 
+const appLogin = (remark: PullRequestComment) =>
+  remark.author?.login.toLowerCase().replace(/\[bot\]$/, "");
+
 function isReviewAcknowledgement(remark: PullRequestComment): boolean {
   return (
-    remark.author?.login.toLowerCase().replace(/\[bot\]$/, "") === "coderabbitai" &&
+    appLogin(remark) === "coderabbitai" &&
     /<!-- This is an auto-generated reply by CodeRabbit -->[\s\S]*?<summary>[^\p{L}<]*Actions? performed<\/summary>\s*(?:<dl>\s*<dd>\s*<br>\s*)?(?:Full review|Review) triggered\./u.test(
       remark.body.slice(0, 1_000),
     )
   );
 }
+
+const COVERAGE_BOTS = new Set(["codecov", "codecov-commenter", "coveralls"]);
+const REVIEW_BOTS = new Set([
+  "coderabbitai",
+  "greptile-apps",
+  "copilot",
+  "copilot-pull-request-reviewer",
+]);
+
+// A known coverage bot, or another bot's comment that opens as a coverage report.
+function isCoverageReport(remark: PullRequestComment): boolean {
+  if (remark.kind !== "issue-comment" || remark.author === null) return false;
+  const login = appLogin(remark)!;
+  if (COVERAGE_BOTS.has(login)) return true;
+  if (REVIEW_BOTS.has(login)) return false;
+  if (remark.author.isBot !== true && !/\[bot\]$/i.test(remark.author.login)) return false;
+  const head = remark.body.trimStart().slice(0, 500);
+  const marker = /^<!--[^>]*\bcoverage\b[^>]*-->/i.test(head);
+  const heading = head.replace(/^(?:\s*<!--[\s\S]*?-->)+\s*/, "").split("\n", 1)[0]!;
+  return marker || /^#{1,6}\s.*\bcoverage\b/i.test(heading);
+}
+
+// Greptile rewrites its summaries after each review; the review and its inline threads are the news.
+const isReviewSummaryEdit = (remark: PullRequestComment, through: number) =>
+  appLogin(remark) === "greptile-apps" &&
+  remark.kind === "issue-comment" &&
+  remark.editedAt != null &&
+  Date.parse(remark.createdAt) <= through &&
+  /^<!--\s*greptile_(?:security_)?summary\b/.test(remark.body.trimStart());
 
 export function evaluatePullRequestWatch(
   watch: ThreadPullRequestWatch,
@@ -63,6 +95,8 @@ export function evaluatePullRequestWatch(
     | "author"
     | "rebaseRequired"
     | "mergeQueueRemoval"
+    | "autoMergeEnabled"
+    | "reviewDecision"
   >,
   remarks: ReadonlyArray<PullRequestComment> | null,
   now: number,
@@ -242,7 +276,12 @@ export function evaluatePullRequestWatch(
       remark.author?.login.toLowerCase() !== own
     );
   });
-  const actionable = fresh.filter((remark) => !isReviewAcknowledgement(remark));
+  const actionable = fresh.filter(
+    (remark) =>
+      !isReviewAcknowledgement(remark) &&
+      !isCoverageReport(remark) &&
+      !isReviewSummaryEdit(remark, through),
+  );
   if (actionable.length > 0) changes.push({ kind: "remarks", remarks: actionable });
   const latest = Math.max(through, ...fresh.map((remark) => Date.parse(activeAt(remark))));
   const atLatest = fresh.filter((remark) => Date.parse(activeAt(remark)) === latest);
@@ -283,8 +322,21 @@ export function evaluatePullRequestWatch(
   // Null records an empty baseline; historical IDs are saved without waking the watch.
   const mergeQueueRemovalId = removal?.id ?? watch.mergeQueueRemovalId ?? null;
 
+  // A watch held until merge can only act on a pass once the pull request may merge by hand.
+  const blocked =
+    detail.autoMergeEnabled === true ||
+    detail.reviewDecision === "review-required" ||
+    detail.reviewDecision === "changes-requested";
+  // A pass told nobody is still check news for the wake limit.
+  const passDropped =
+    watch.until === "merged" &&
+    blocked &&
+    changes.length > 0 &&
+    changes.every((change) => change.kind === "checks-passed");
+  if (passDropped) changes.length = 0;
+
   const commentsOnly = changes.length > 0 && changes.every((change) => change.kind === "remarks");
-  const progress = headMoved || (changes.length > 0 && !commentsOnly);
+  const progress = headMoved || passDropped || (changes.length > 0 && !commentsOnly);
   const wakes = (progress ? 0 : watch.wakes) + (commentsOnly ? 1 : 0);
   return {
     changes,

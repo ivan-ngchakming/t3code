@@ -875,3 +875,223 @@ describe("evaluatePullRequestWatch", () => {
     );
   });
 });
+
+describe("watch noise", () => {
+  const BEFORE = "2026-10-02T11:00:00Z";
+  const AFTER = "2026-10-02T12:06:00Z";
+  const EDITED = "2026-10-02T12:08:00Z";
+  const watching = watch({ headSha: "aaaaaaaaaa" });
+
+  const comment = (
+    login: string,
+    body: string,
+    createdAt = AFTER,
+    editedAt: string | null = null,
+  ): PullRequestComment => ({
+    ...remark(login, createdAt, body),
+    id: `${login}-${body.slice(0, 24)}`,
+    kind: "issue-comment",
+    path: null,
+    editedAt,
+  });
+  const kinds = (report: ReturnType<typeof evaluatePullRequestWatch>) =>
+    report.changes.map((change) => change.kind);
+
+  const PYTHON_COVERAGE =
+    "# ☂️ Python Coverage\n> current status: ✅\n## Overall Coverage\n| Lines | Covered |";
+  const AIDA_COVERAGE =
+    "<!-- aida-coverage-report -->\n## Coverage\n\n**Total coverage against `master`: 68.82%**";
+  const GREPTILE_SUMMARY =
+    '<!-- greptile_summary -->\n\n<h2>Confidence Score: 5/5<a href="https://app.greptile.com/api/retrigger?id=1"></a></h2>';
+  const GREPTILE_SECURITY =
+    "<!-- greptile_security_summary:0 -->\n\n<!-- greptile_security_run:522145 -->\n\n# Security";
+
+  it("never wakes for a coverage report, posted or edited", () => {
+    const posted = comment("github-actions[bot]", PYTHON_COVERAGE);
+    const report = evaluatePullRequestWatch(watching, detail(), [posted]);
+    assert.deepEqual(report.changes, []);
+    assert.equal(report.next.remarksThrough, AFTER);
+
+    const edited = comment("github-actions", AIDA_COVERAGE, BEFORE, EDITED);
+    const bot = { ...edited, author: { ...edited.author!, isBot: true } };
+    assert.deepEqual(evaluatePullRequestWatch(watching, detail(), [bot]).changes, []);
+
+    const others = [
+      comment("codecov[bot]", "## [Codecov](https://app.codecov.io/gh/o/r/pull/1) Report"),
+      comment("coveralls", "[![Coverage Status](https://coveralls.io/builds/1/badge)]"),
+    ];
+    assert.deepEqual(evaluatePullRequestWatch(watching, detail(), others).changes, []);
+  });
+
+  it("wakes for review bot replies and bot prose that mention coverage", () => {
+    const replies = [
+      comment("coderabbitai[bot]", "Coverage for `parse()` is missing because the test skips it."),
+      comment("coderabbitai[bot]", "## Coverage\nThe new branch in `parse()` has no test."),
+      comment("greptile-apps[bot]", "# Coverage gaps\n- `parse()` error path"),
+      comment("copilot-pull-request-reviewer[bot]", "## Coverage\nNo test covers this."),
+      comment("some-bot[bot]", "Coverage for `parse()` is missing because the test skips it."),
+    ];
+    for (const reply of replies) {
+      assert.deepEqual(kinds(evaluatePullRequestWatch(watching, detail(), [reply])), ["remarks"]);
+    }
+  });
+
+  it("wakes for a person's comment about coverage", () => {
+    const person = comment("reviewer", "Coverage dropped, please add tests.");
+    assert.deepEqual(kinds(evaluatePullRequestWatch(watching, detail(), [person])), ["remarks"]);
+  });
+
+  it("never wakes for checks of a head the pull request has left", () => {
+    const failed = evaluatePullRequestWatch(
+      watching,
+      detail({ checks: [check("test", "failure")] }),
+      noRemarks,
+    );
+    assert.deepEqual(kinds(failed), ["checks-failed"]);
+    const pushed = detail({ headSha: "bbbbbbbbbb", checks: [check("test", "pending")] });
+    const pending = evaluatePullRequestWatch(failed.next, pushed, noRemarks);
+    assert.deepEqual(pending.changes, []);
+    const green = detail({ headSha: "bbbbbbbbbb", checks: [check("test", "success")] });
+    assert.deepEqual(kinds(evaluatePullRequestWatch(pending.next, green, noRemarks)), [
+      "checks-passed",
+    ]);
+  });
+
+  const requiredGreen = (overrides: Partial<Detail> = {}) =>
+    detail({ checks: [{ ...check("test", "success"), required: true }], ...overrides });
+  const untilMerged = watch({ headSha: "aaaaaaaaaa", until: "merged" });
+
+  it("records a bare pass without waking a watch held until merge while review is required", () => {
+    const green = requiredGreen({ reviewDecision: "review-required" });
+    const report = evaluatePullRequestWatch(untilMerged, green, noRemarks);
+    assert.deepEqual(report.changes, []);
+    assert.isTrue(report.next.passed);
+    assert.deepEqual(report.next.passedChecks, ["test"]);
+    assert.deepEqual(evaluatePullRequestWatch(report.next, green, noRemarks).changes, []);
+    const changesRequested = requiredGreen({ reviewDecision: "changes-requested" });
+    assert.deepEqual(
+      evaluatePullRequestWatch(untilMerged, changesRequested, noRemarks).changes,
+      [],
+    );
+  });
+
+  it("wakes a watch held until merge when checks pass right after an approval", () => {
+    // The host's live read says approved before the stored snapshot catches up.
+    const green = requiredGreen({ reviewDecision: "approved" });
+    assert.deepEqual(kinds(evaluatePullRequestWatch(untilMerged, green, noRemarks)), [
+      "checks-passed",
+    ]);
+  });
+
+  it("resets the comment-only wake count on a pass it does not tell", () => {
+    const tired = { ...untilMerged, wakes: PULL_REQUEST_WATCH_WAKE_LIMIT - 1 };
+    const green = requiredGreen({ reviewDecision: "review-required" });
+    const quiet = evaluatePullRequestWatch(tired, green, noRemarks);
+    assert.deepEqual(quiet.changes, []);
+    assert.equal(quiet.next.wakes, 0);
+    const next = evaluatePullRequestWatch(quiet.next, green, [remark("reviewer", AFTER)]);
+    assert.isFalse(next.exhausted);
+    assert.equal(next.next.wakes, 1);
+  });
+
+  it("does not wake a watch held until merge for a pass auto-merge acts on", () => {
+    const green = requiredGreen({ reviewDecision: "approved", autoMergeEnabled: true });
+    assert.deepEqual(evaluatePullRequestWatch(untilMerged, green, noRemarks).changes, []);
+  });
+
+  it("wakes a watch held until merge for a pass once the pull request may merge", () => {
+    for (const reviewDecision of ["approved", null, undefined] as const) {
+      const green = requiredGreen({ reviewDecision });
+      assert.deepEqual(kinds(evaluatePullRequestWatch(untilMerged, green, noRemarks)), [
+        "checks-passed",
+      ]);
+    }
+  });
+
+  it("wakes a watch held until the checks finish for a bare pass", () => {
+    const green = requiredGreen({ reviewDecision: "review-required" });
+    assert.deepEqual(kinds(evaluatePullRequestWatch(watching, green, noRemarks)), [
+      "checks-passed",
+    ]);
+  });
+
+  it("tells a pass beside a review on a watch held until merge", () => {
+    const review = {
+      ...comment("reviewer", ""),
+      kind: "review" as const,
+      reviewState: "APPROVED",
+    };
+    const green = requiredGreen({ reviewDecision: "review-required" });
+    assert.deepEqual(kinds(evaluatePullRequestWatch(untilMerged, green, [review])), [
+      "checks-passed",
+      "remarks",
+    ]);
+  });
+
+  it("never wakes for an edit of a Greptile summary or security summary", () => {
+    const edits = [
+      comment("greptile-apps[bot]", GREPTILE_SUMMARY, BEFORE, EDITED),
+      comment("greptile-apps", GREPTILE_SECURITY, BEFORE, EDITED),
+    ];
+    const report = evaluatePullRequestWatch(watching, detail(), edits);
+    assert.deepEqual(report.changes, []);
+    assert.equal(report.next.remarksThrough, EDITED);
+  });
+
+  it("lists only the new inline thread beside a Greptile summary edit", () => {
+    const edit = comment("greptile-apps[bot]", GREPTILE_SUMMARY, BEFORE, EDITED);
+    const inline = remark("greptile-apps[bot]", AFTER, "**P1** Guard the empty list.");
+    const report = evaluatePullRequestWatch(watching, detail(), [edit, inline]);
+    assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [inline] }]);
+  });
+
+  it("wakes when a Greptile summary is first posted", () => {
+    const posted = comment("greptile-apps[bot]", GREPTILE_SUMMARY);
+    assert.deepEqual(kinds(evaluatePullRequestWatch(watching, detail(), [posted])), ["remarks"]);
+  });
+
+  it("wakes for new review threads and every kind of review", () => {
+    const thread = remark("reviewer", AFTER, "Rename this.");
+    const reviews = ["APPROVED", "CHANGES_REQUESTED", "COMMENTED"].map((reviewState) => ({
+      ...comment(reviewState === "COMMENTED" ? "greptile-apps[bot]" : "reviewer", reviewState),
+      body: "",
+      kind: "review" as const,
+      reviewState,
+    }));
+    for (const remarks of [[thread], ...reviews.map((review) => [review])]) {
+      assert.deepEqual(kinds(evaluatePullRequestWatch(watching, detail(), remarks)), ["remarks"]);
+    }
+  });
+
+  it("wakes a watch held until merge for a failing required check on the head", () => {
+    const red = detail({
+      checks: [{ ...check("test", "failure"), required: true }],
+      reviewDecision: "review-required",
+    });
+    assert.deepEqual(kinds(evaluatePullRequestWatch(untilMerged, red, noRemarks)), [
+      "checks-failed",
+    ]);
+  });
+
+  it("keeps watching through bot noise, so a merge still wakes", () => {
+    let current = watching;
+    for (let read = 0; read < PULL_REQUEST_WATCH_WAKE_LIMIT + 2; read++) {
+      const at = `2026-10-02T13:${String(read * 2).padStart(2, "0")}:00Z`;
+      const report = evaluatePullRequestWatch(current, detail(), [
+        comment("github-actions[bot]", AIDA_COVERAGE, BEFORE, at),
+        comment("greptile-apps[bot]", GREPTILE_SUMMARY, BEFORE, at),
+      ]);
+      assert.deepEqual(report.changes, []);
+      assert.isFalse(report.exhausted);
+      current = report.next;
+    }
+    assert.equal(current.wakes, 0);
+  });
+
+  it("wakes for a merge conflict", () => {
+    const conflicting = detail({ mergeability: "conflicting" });
+    assert.deepEqual(kinds(evaluatePullRequestWatch(untilMerged, conflicting, noRemarks)), [
+      "conflicting",
+    ]);
+  });
+});
