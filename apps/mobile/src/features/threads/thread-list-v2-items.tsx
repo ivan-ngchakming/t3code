@@ -131,6 +131,12 @@ interface StatusLabel {
   readonly className: string;
   readonly iconTintClassName: string;
 }
+const INPUT_STATUS_LABEL: StatusLabel = {
+  label: msg({ context: "thread status, waiting for user input" })`Input`,
+  icon: "questionmark.bubble",
+  className: "text-adaptive-indigo-600-300",
+  iconTintClassName: "accent-adaptive-indigo-600-300",
+};
 const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListV2Status, StatusLabel>> = {
   connecting: {
     label: msg({ context: "connection status" })`Connecting`,
@@ -156,12 +162,8 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListV2Status, StatusLabel>> =
     className: "text-warning-foreground",
     iconTintClassName: "accent-warning-foreground",
   },
-  input: {
-    label: msg({ context: "thread status, waiting for user input" })`Input`,
-    icon: "questionmark.bubble",
-    className: "text-adaptive-indigo-600-300",
-    iconTintClassName: "accent-adaptive-indigo-600-300",
-  },
+  input: INPUT_STATUS_LABEL,
+  "needs-input": INPUT_STATUS_LABEL,
   request: {
     label: msg({ context: "thread status, a guest request is waiting" })`Request`,
     icon: "person.crop.circle",

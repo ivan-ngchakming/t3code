@@ -236,32 +236,101 @@ describe("resolveThreadListV2Status", () => {
     },
   );
 
+  const watchingPullRequest = (
+    input: {
+      readonly awaited?: boolean;
+      readonly seen?: boolean;
+      readonly marked?: boolean;
+    } & Partial<OrchestrationV2ThreadShell> = {},
+  ) => {
+    const { awaited = false, seen = true, marked = false, ...shell } = input;
+    return presentThreadShell(
+      environmentId,
+      makeRawThreadShell({
+        latestRunId: RunId.make("run-pr-watch"),
+        status: "completed",
+        latestRunCompletedAt: DateTime.makeUnsafe("2026-06-01T23:59:00.000Z"),
+        lastVisitedAt: DateTime.makeUnsafe(seen ? NOW : "2026-06-01T23:58:00.000Z"),
+        ...(marked ? { latestRunWaitsOnPullRequest: true } : {}),
+        pendingBackgroundTasks: [
+          {
+            taskId: "pull-request-watch:github.com/owner/repo#7",
+            kind: "monitor",
+            ...(awaited ? { awaited: true } : {}),
+          },
+        ],
+        ...shell,
+      }),
+    );
+  };
+
   it.each([
     { watch: "checks done", awaited: false, seen: true, row: "working" },
     { watch: "checks pending", awaited: true, seen: true, row: "working" },
     { watch: "checks done", awaited: false, seen: false, row: "ready" },
     { watch: "checks pending", awaited: true, seen: false, row: "waiting" },
   ] as const)(
-    "shows a thread watching a pull request ($watch, turn seen: $seen) as $row",
+    "shows a turn marked as waiting on its pull request ($watch, seen: $seen) as $row",
     ({ awaited, seen, row }) => {
-      const thread = presentThreadShell(
-        environmentId,
-        makeRawThreadShell({
-          latestRunId: RunId.make("run-pr-watch"),
-          status: "completed",
-          latestRunCompletedAt: DateTime.makeUnsafe("2026-06-01T23:59:00.000Z"),
-          lastVisitedAt: DateTime.makeUnsafe(seen ? NOW : "2026-06-01T23:58:00.000Z"),
-          pendingBackgroundTasks: [
-            {
-              taskId: "pull-request-watch:github.com/owner/repo#7",
-              kind: "monitor",
-              ...(awaited ? { awaited: true } : {}),
-            },
-          ],
-        }),
-      );
-
+      const thread = watchingPullRequest({ awaited, seen, marked: true });
       expect(resolveThreadListV2RowStatus(thread)).toBe(row);
+    },
+  );
+
+  it.each([
+    { watch: "checks done", awaited: false, seen: true },
+    { watch: "checks pending", awaited: true, seen: true },
+    { watch: "checks done", awaited: false, seen: false },
+    { watch: "checks pending", awaited: true, seen: false },
+  ] as const)(
+    "shows an unmarked turn that ended beside a pull request watch ($watch, seen: $seen) as needing input",
+    ({ awaited, seen }) => {
+      expect(resolveThreadListV2RowStatus(watchingPullRequest({ awaited, seen }))).toBe(
+        "needs-input",
+      );
+    },
+  );
+
+  it("shows needs input again when a later turn ends without the mark", () => {
+    const marked = watchingPullRequest({ marked: true });
+    const next = watchingPullRequest({
+      latestRunId: RunId.make("run-pr-watch-2"),
+      latestRunWaitsOnPullRequest: false,
+    });
+    expect(resolveThreadListV2RowStatus(marked)).toBe("working");
+    expect(resolveThreadListV2RowStatus(next)).toBe("needs-input");
+  });
+
+  it.each(["queued", "starting", "running"] as const)(
+    "clears needs input once the user's message starts a %s turn",
+    (status) => {
+      const thread = watchingPullRequest({
+        status,
+        activeRunId: RunId.make("run-reply"),
+        latestRunId: RunId.make("run-reply"),
+        latestRunCompletedAt: null,
+        pendingBackgroundTasks: [],
+      });
+      expect(resolveThreadListV2RowStatus(thread)).toBe("working");
+    },
+  );
+
+  it("keeps an unseen finished turn without a pull request watch as ready", () => {
+    const thread = watchingPullRequest({ seen: false, pendingBackgroundTasks: [] });
+    expect(resolveThreadListV2RowStatus(thread)).toBe("ready");
+    expect(threadHasUnseenCompletion(thread)).toBe(true);
+  });
+
+  it("lets a pending approval or input card win over needs input", () => {
+    const thread = watchingPullRequest();
+    expect(resolveThreadListV2RowStatus({ ...thread, hasPendingApprovals: true })).toBe("approval");
+    expect(resolveThreadListV2RowStatus({ ...thread, hasPendingUserInput: true })).toBe("input");
+  });
+
+  it.each(["interrupted", "cancelled"] as const)(
+    "keeps a %s turn beside a pull request watch as working",
+    (status) => {
+      expect(resolveThreadListV2RowStatus(watchingPullRequest({ status }))).toBe("working");
     },
   );
 

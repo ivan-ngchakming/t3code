@@ -167,6 +167,11 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "unwatch-pr",
     "pull-request",
   ),
+  mark_waiting_on_pull_request: tool(
+    ["Mark", "Marking", "Marked", "as waiting on a pull request"],
+    "watch-pr",
+    "pull-request",
+  ),
   write_pull_request_guides: tool(
     ["Write", "Writing", "Started writing", "review guides"],
     "write-pr-guides",

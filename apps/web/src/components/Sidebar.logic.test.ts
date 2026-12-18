@@ -30,6 +30,7 @@ import {
   type SidebarSection,
   resolveSidebarDropVerb,
   groupSidebarThreadsByProject,
+  resolveSidebarFolderDot,
   withoutRemovedCheckout,
 } from "./Sidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -239,6 +240,60 @@ describe("resolveThreadStatusPill", () => {
     };
     expect(resolveThreadListStatus(blocked)).toBe("waiting");
     expect(resolveThreadStatusPill({ thread: blocked })).toMatchObject({ label: "Waiting" });
+  });
+});
+
+describe("a turn that ended beside a pull request watch", () => {
+  const watching = (marked: boolean) => ({
+    hasActionableProposedPlan: false,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    interactionMode: "default" as const,
+    latestRun: makeLatestRun(),
+    lastVisitedAt: "2026-03-09T10:06:00.000Z",
+    latestRunWaitsOnPullRequest: marked,
+    runtime: {
+      status: "idle" as const,
+      providerName: "Codex",
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      activeRunId: null,
+      lastError: null,
+      updatedAt: "2026-03-09T10:05:00.000Z",
+    },
+    pendingBackgroundTasks: [
+      {
+        taskId: "pull-request-watch:github.com/owner/repo#7",
+        kind: "monitor" as const,
+        awaited: true as const,
+      },
+    ],
+  });
+
+  it("shows a Needs Input pill unless the agent marked the turn", () => {
+    expect(resolveThreadStatusPill({ thread: watching(false) })).toMatchObject({
+      label: "Needs Input",
+      pulse: false,
+    });
+    expect(resolveThreadStatusPill({ thread: watching(true) })).toMatchObject({
+      label: "Waiting",
+    });
+    expect(
+      resolveThreadStatusPill({ thread: { ...watching(false), hasPendingUserInput: true } })?.label,
+    ).toBe("Awaiting Input");
+  });
+
+  it("marks the project folder for attention and never recedes the row", () => {
+    expect(resolveSidebarFolderDot([watching(false)])).toBe("attention");
+    expect(resolveSidebarFolderDot([watching(true)])).toBe("working");
+    expect(
+      shouldRecedeThreadListRow({
+        status: "needs-input",
+        isUnread: false,
+        isWoke: false,
+        isActive: false,
+        isSelected: false,
+      }),
+    ).toBe(false);
   });
 });
 

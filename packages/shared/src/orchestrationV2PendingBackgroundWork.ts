@@ -125,6 +125,25 @@ const PULL_REQUEST_WATCH_TASK_ID = "pull-request-watch:";
 export const isPullRequestWatchTask = (task: Pick<PendingBackgroundWorkTask, "taskId">) =>
   task.taskId.startsWith(PULL_REQUEST_WATCH_TASK_ID);
 
+export const MARK_WAITING_ON_PULL_REQUEST_TOOL = "mark_waiting_on_pull_request";
+
+/**
+ * Whether the run called mark_waiting_on_pull_request, saying it only waits on a watched pull
+ * request. Matches the tool name's suffix, as the shell's SQL read does, since providers prefix it.
+ */
+export function runWaitsOnPullRequest(
+  runId: OrchestrationV2Run["id"],
+  turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
+): boolean {
+  return turnItems.some(
+    (item) =>
+      item.runId === runId &&
+      item.type === "dynamic_tool" &&
+      item.status === "completed" &&
+      item.toolName?.endsWith(MARK_WAITING_ON_PULL_REQUEST_TOOL) === true,
+  );
+}
+
 /**
  * A monitor wakes the agent once per line, so a progress wake run's completion waits for the
  * monitor to end. A pull request watch wakes only on news and holds while its checks run.

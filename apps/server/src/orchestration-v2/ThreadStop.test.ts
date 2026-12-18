@@ -1025,6 +1025,81 @@ it.effect.each([false, true])(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect.each([
+  { tool: "mcp__t3-code__mark_waiting_on_pull_request", status: "completed", marked: true },
+  { tool: "t3-code/mark_waiting_on_pull_request", status: "completed", marked: true },
+  { tool: "mcp__t3-code__mark_waiting_on_pull_request", status: "failed", marked: false },
+  { tool: "mcp__t3-code__unwatch_pull_request", status: "completed", marked: false },
+] as const)(
+  "a run that called $tool ($status) reads as waiting on its pull request: $marked",
+  ({ tool, status, marked }) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make(`thread:waits-on-pr:${tool}:${status}`);
+      yield* createWatchingThread(threadId, 7);
+      yield* send(threadId, "wake", "start_immediately");
+      const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      const now = yield* DateTime.now;
+      const providerThreadId =
+        run.providerThreadId ?? ProviderThreadId.make("provider-thread:waits-on-pr");
+      yield* projections.apply({
+        id: EventId.make(`event:waits-on-pr:${tool}:${status}`),
+        type: "turn-item.updated",
+        threadId,
+        runId: run.id,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make(`turn-item:waits-on-pr:${tool}:${status}`),
+          threadId,
+          runId: run.id,
+          nodeId: run.rootNodeId!,
+          providerThreadId,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1_000,
+          status,
+          title: tool,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "dynamic_tool",
+          toolName: tool,
+          input: {},
+        },
+      });
+      yield* projections.apply({
+        id: EventId.make(`event:waits-on-pr-completed:${tool}:${status}`),
+        type: "run.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          ...run,
+          providerThreadId,
+          status: "completed" as const,
+          startedAt: now,
+          completedAt: now,
+        },
+      });
+
+      const shell = yield* projections.getThreadShell(threadId);
+      const snapshot = (yield* projections.getShellSnapshot()).threads.find(
+        (thread) => thread.id === threadId,
+      );
+      const memoryShell = ProjectionStore.threadShellFromProjection(
+        yield* orchestrator.getThreadProjection(threadId),
+      );
+      for (const result of [shell, snapshot, memoryShell]) {
+        assert.equal(result?.status, "completed");
+        assert.equal(result?.latestRunWaitsOnPullRequest, marked);
+      }
+
+      yield* send(threadId, "reply", "start_immediately");
+      assert.isFalse((yield* projections.getThreadShell(threadId))?.latestRunWaitsOnPullRequest);
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("a run Stop reached cannot delegate or start a watch, even after it ends", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

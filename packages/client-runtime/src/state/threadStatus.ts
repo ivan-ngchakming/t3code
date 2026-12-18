@@ -9,6 +9,7 @@ export type ThreadListStatus =
   | "offline"
   | "approval"
   | "input"
+  | "needs-input"
   | "request"
   | "preparing"
   | "working"
@@ -35,7 +36,9 @@ export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRu
   readonly lastVisitedAt?: string | null | undefined;
 };
 
-export type ThreadListRowStatusInput = ThreadListStatusInput & ThreadUnseenCompletionInput;
+export type ThreadListRowStatusInput = ThreadListStatusInput &
+  ThreadUnseenCompletionInput &
+  Pick<EnvironmentThreadShell, "latestRunWaitsOnPullRequest">;
 
 export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolean {
   const completedAt = thread.latestRun?.completedAt;
@@ -89,25 +92,30 @@ export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadLi
 /** Row status: a failure the user has already opened settles to ready, like Done. */
 export function resolveThreadListRowStatus(thread: ThreadListRowStatusInput): ThreadListStatus {
   const status = resolveThreadListStatus(thread);
-  if (watchesPullRequestUnattended(thread, status)) return "working";
+  const idle = status === "ready" || (status === "waiting" && thread.runtime?.status === "idle");
+  if (idle && needsInputBesidePullRequestWatch(thread)) return "needs-input";
+  if (idle && watchesPullRequest(thread) && !hasUnseenCompletion(thread)) return "working";
   // A runtime failure without a failed run has nothing to date it, so it stays.
   if (status !== "failed" || thread.latestRun?.status !== "failed") return status;
   return hasUnseenRunFailure(thread) ? status : "ready";
 }
 
+function watchesPullRequest(thread: Pick<ThreadListStatusInput, "pendingBackgroundTasks">) {
+  return (thread.pendingBackgroundTasks ?? []).some(isPullRequestWatchTask);
+}
+
 /**
- * An idle thread that only watches a pull request needs nothing from the user, so it reads as
- * working; a finished turn the user has not opened still shows first.
+ * A turn finished while a pull request watch runs, and the agent did not mark it as only waiting
+ * on the PR, so it may have asked the user something. Callers first rule out live work and requests.
  */
-function watchesPullRequestUnattended(
-  thread: ThreadListRowStatusInput,
-  status: ThreadListStatus,
+export function needsInputBesidePullRequestWatch(
+  thread: Pick<ThreadListRowStatusInput, "latestRun" | "latestRunWaitsOnPullRequest"> &
+    Pick<ThreadListStatusInput, "pendingBackgroundTasks">,
 ): boolean {
-  const idle = status === "ready" || (status === "waiting" && thread.runtime?.status === "idle");
   return (
-    idle &&
-    (thread.pendingBackgroundTasks ?? []).some(isPullRequestWatchTask) &&
-    !hasUnseenCompletion(thread)
+    thread.latestRun?.status === "completed" &&
+    thread.latestRunWaitsOnPullRequest !== true &&
+    watchesPullRequest(thread)
   );
 }
 
@@ -123,6 +131,7 @@ export function shouldRecedeThreadListRow(input: {
     input.isActive ||
     input.isSelected ||
     input.status === "input" ||
+    input.status === "needs-input" ||
     input.status === "request"
   ) {
     return false;

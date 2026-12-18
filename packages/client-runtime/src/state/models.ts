@@ -206,6 +206,8 @@ export interface EnvironmentThreadShell {
   readonly workflowRun: OrchestrationV2ThreadShell["workflowRun"] | null;
   readonly activeProviderThreadId: OrchestrationV2ThreadShell["activeProviderThreadId"];
   readonly latestRun: ThreadRunSummary | null;
+  /** The latest run marked itself as only waiting on a watched pull request. */
+  readonly latestRunWaitsOnPullRequest?: boolean;
   readonly runtime: ThreadRuntimeSummary | null;
   readonly blockedOnThreadWait?: boolean;
   readonly latestUserMessageAt: string | null;
@@ -372,6 +374,7 @@ export function presentThreadShell(
     workflowRun: thread.workflowRun ?? null,
     activeProviderThreadId: thread.activeProviderThreadId,
     latestRun,
+    latestRunWaitsOnPullRequest: thread.latestRunWaitsOnPullRequest ?? false,
     runtime,
     blockedOnThreadWait: thread.blockedOnThreadWait ?? false,
     latestUserMessageAt: nullableIso(thread.latestUserMessageAt),

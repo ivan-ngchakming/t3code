@@ -1040,6 +1040,24 @@ const make = Effect.gen(function* () {
     ),
     watch_pull_request: writesThread((input) => setWatching(input, true)),
     unwatch_pull_request: writesThread((input) => setWatching(input, false)),
+    mark_waiting_on_pull_request: McpToolAccess.reads(() =>
+      requireThread(PullRequestListFailedError, undefined).pipe(
+        Effect.flatMap((thread) =>
+          threadPullRequestsOf(thread).some(
+            (link) => link.watch !== undefined && link.source !== "stack-dismissed",
+          )
+            ? Effect.succeed({
+                next: "End your turn now. T3 Code wakes you on the next change.",
+              })
+            : Effect.fail(
+                new PullRequestNothingToDoError({
+                  detail:
+                    "This thread watches no PR, so there is nothing to wait on. Hand the work back instead.",
+                }),
+              ),
+        ),
+      ),
+    ),
     write_pull_request_guides: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
         const located = yield* locateAll(input.pullRequests);

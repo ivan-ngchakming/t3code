@@ -23,6 +23,7 @@ import {
   TrimmedNonEmptyString,
   ThreadId,
 } from "@t3tools/contracts";
+import { MARK_WAITING_ON_PULL_REQUEST_TOOL } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Schema from "effect/Schema";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as Tool from "effect/ai/Tool";
@@ -422,7 +423,7 @@ const WatchPullRequestInput = Schema.Struct({
 
 const WatchPullRequestTool = Tool.make("watch_pull_request", {
   description:
-    "Watch an open PR for this thread, linking it if needed. T3 wakes you on failed checks, passed required checks, new comments or reviews, conflicts, and once on merge or close unless you did it via CLI. Handle old comments first; only new ones wake you. After this call, end your turn. The watch stays on: do not call this again on a wake. A wake is not a merge decision. Check readiness yourself.",
+    "Watch an open PR for this thread, linking it if needed. T3 wakes you on failed checks, passed required checks, new comments or reviews, conflicts, and once on merge or close unless you did it via CLI. Handle old comments first; only new ones wake you. After this call, end your turn; if the turn asks the user nothing, call mark_waiting_on_pull_request first. The watch stays on: do not call this again on a wake. A wake is not a merge decision. Check readiness yourself.",
   parameters: WatchPullRequestInput,
   success: WatchPullRequestResult,
   failure: PullRequestToolError,
@@ -444,6 +445,23 @@ const UnwatchPullRequestTool = Tool.make("unwatch_pull_request", {
 })
   .annotate(Tool.Title, "Stop watching pull request")
   .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromSubagents);
+
+export const MarkWaitingOnPullRequestResult = Schema.Struct({ next: Schema.String });
+export type MarkWaitingOnPullRequestResult = typeof MarkWaitingOnPullRequestResult.Type;
+
+const MarkWaitingOnPullRequestTool = Tool.make(MARK_WAITING_ON_PULL_REQUEST_TOOL, {
+  description:
+    "Call last in a turn that only waits on a watched PR, so the thread shows Working, not Needs input. Skip it if you ask the user anything or hand work back.",
+  success: MarkWaitingOnPullRequestResult,
+  failure: PullRequestToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Mark waiting on pull request")
+  .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
@@ -912,6 +930,7 @@ export const PullRequestsToolkit = Toolkit.make(
   ListThreadPullRequestsTool,
   WatchPullRequestTool,
   UnwatchPullRequestTool,
+  MarkWaitingOnPullRequestTool,
   WritePullRequestGuidesTool,
   ReadPullRequestGuideTool,
   ReadPullRequestTool,

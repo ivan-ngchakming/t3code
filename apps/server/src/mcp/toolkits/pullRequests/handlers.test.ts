@@ -592,6 +592,43 @@ describe("pull request toolkit handlers", () => {
   );
 });
 
+describe("mark_waiting_on_pull_request", () => {
+  const watch = {
+    startedAt: "2026-08-20T00:00:00.000Z",
+    headSha: null,
+    failedChecks: [],
+    passed: false,
+    passedChecks: [],
+    remarksThrough: "2026-08-20T00:00:00.000Z",
+    remarkIds: [],
+    conflicting: false,
+    wakes: 0,
+  };
+
+  it.effect("succeeds without a command on a thread that watches a PR", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ thread: makeThread([makeLink(7, { watch })]) });
+      const result = yield* harness.call("mark_waiting_on_pull_request", {});
+      expect(result.next).toContain("End your turn");
+      expect(yield* Ref.get(harness.commands)).toEqual([]);
+    }),
+  );
+
+  it.effect.each([
+    { why: "watches no PR", links: [makeLink(7)] },
+    {
+      why: "only has a dismissed watch",
+      links: [makeLink(7, { watch, source: "stack-dismissed" })],
+    },
+  ])("fails on a thread that $why", ({ links }) =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ thread: makeThread(links) });
+      const error = yield* harness.call("mark_waiting_on_pull_request", {}).pipe(Effect.flip);
+      expect(error).toMatchObject({ _tag: "PullRequestNothingToDoError" });
+    }),
+  );
+});
+
 describe("pull request guide tools", () => {
   it.effect(
     "writes guides through the project whose checkout is each pull request's repository",
